@@ -394,12 +394,13 @@ fi
 SOURCE="$OLD_SOURCE"
 [ -z "$USE_IMAGES" ] || SOURCE="image"
 UP_ARGS=(up -d)
+UP_IMAGE=""
 if [ "$SOURCE" = "image" ]; then
-  # The image of the checked-out commit is written to .env, then waited for
-  # and pulled (bv_pull_or_build, scripts/image-ref.sh), all before anything
-  # is asked, snapshotted or stopped. When the image is not there and the
-  # user stops, .env is put back byte for byte and the running version keeps
-  # running.
+  # The image of the checked-out commit is waited for and pulled
+  # (bv_pull_or_build, scripts/image-ref.sh) before anything is asked,
+  # snapshotted or stopped. Pull and start get it through BLACKVAULT_IMAGE in
+  # their environment; .env is written only once it has started, so a stop
+  # or a failure before then leaves .env naming the version that runs.
   if ! is_git_checkout; then
     echo "ERROR: .env has BLACKVAULT_SOURCE=image, which needs a git checkout, and this"
     echo "       folder is not one (or git was not found). Set BLACKVAULT_SOURCE=build"
@@ -411,31 +412,25 @@ if [ "$SOURCE" = "image" ]; then
     exit 1
   fi
   echo "Image: $IMAGE_REF"
-  # The x keeps a final newline that $(...) would strip.
-  ENV_BEFORE_PIN="$(cat .env; printf x)"
-  set_env_value .env BLACKVAULT_IMAGE "$IMAGE_REF"
-  if [ "$OLD_SOURCE" != "image" ]; then
-    set_env_value .env BLACKVAULT_SOURCE image
-  fi
   if ! bv_pull_or_build "$IMAGE_REF"; then
-    printf '%s' "${ENV_BEFORE_PIN%x}" > .env
     echo "       .env is as it was. Nothing was rebuilt or restarted."
     exit 1
   fi
-  unset ENV_BEFORE_PIN
+  UP_IMAGE="$BV_UP_IMAGE"
   # The image is ready, pulled or (when the user chose to) built locally;
   # Compose must not build it again.
   UP_ARGS+=(--no-build)
-  if [ "$(env_value BLACKVAULT_SOURCE)" = "image" ]; then
+  if [ -z "$BV_BUILT" ]; then
     MODE="image"
     TO="${IMAGE_REF##*:}"
   else
-    MODE="build"
+    # Built locally for this run only; BLACKVAULT_SOURCE stays image.
+    MODE="build-fallback"
   fi
 else
   MODE="build"
 fi
-if [ "$MODE" = "build" ]; then
+if [ "$MODE" != "image" ]; then
   TO_SHA=$(git rev-parse HEAD 2>/dev/null || true)
   TO="build@${TO_SHA:0:7}"
   [ -n "$TO_SHA" ] || TO="build@unknown"
@@ -507,10 +502,20 @@ rm -f backups/.uploads-snapshot-marker
 # ── Restart ───────────────────────────────────────────────────
 echo ""
 echo "Restarting..."
-if [ -n "$UPLOADS_SNAPSHOT_MARKER" ]; then
-  BLACKVAULT_UPLOADS_SNAPSHOT="$UPLOADS_SNAPSHOT_MARKER" $COMPOSE "${UP_ARGS[@]}"
-else
-  $COMPOSE "${UP_ARGS[@]}"
+UP_ENV=()
+[ -z "$UPLOADS_SNAPSHOT_MARKER" ] || UP_ENV+=("BLACKVAULT_UPLOADS_SNAPSHOT=$UPLOADS_SNAPSHOT_MARKER")
+[ -z "$UP_IMAGE" ] || UP_ENV+=("BLACKVAULT_IMAGE=$UP_IMAGE")
+# shellcheck disable=SC2086 # $COMPOSE is "docker compose": two words.
+env "${UP_ENV[@]}" $COMPOSE "${UP_ARGS[@]}"
+
+# Image mode: the new image runs, so .env now names it (or, after a local
+# build, names none: Compose's default is that build). --use-images also
+# records the mode here.
+if [ "$SOURCE" = "image" ]; then
+  bv_record_image "$IMAGE_REF"
+  if [ "$OLD_SOURCE" != "image" ]; then
+    set_env_value .env BLACKVAULT_SOURCE image
+  fi
 fi
 
 echo ""

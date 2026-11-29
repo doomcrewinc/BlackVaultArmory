@@ -120,7 +120,12 @@ function writeStub() {
 echo "$*" >> "${calls}"
 case "$*" in
   "compose up"*) echo "ENV-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
+  "compose pull"*) echo "PULL-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
+  "compose build"*) echo "BUILD-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
 esac
+if [ -n "\${BV_STUB_FAIL_ON:-}" ]; then
+  case " $* " in *" $BV_STUB_FAIL_ON "*) echo "[stub] failing on purpose: $*" >&2; exit 1 ;; esac
+fi
 case "$*" in
   "compose version --short") echo 2.30.1 ;;
   "compose ps"*) echo "\${BV_STUB_PS_STATUS-Up 3 seconds (healthy)}" ;;
@@ -290,7 +295,9 @@ describe("update.sh in image mode", () => {
     // Pulled before the snapshot stops the app; started after it.
     expect(c.indexOf("compose pull blackvault")).toBeLessThan(c.indexOf("compose stop blackvault"));
     expect(c.indexOf("compose stop blackvault")).toBeLessThan(c.indexOf("compose up -d --no-build"));
-    expect(c).toContain("ENV-IMAGE=[]");
+    const ref = `${REPO}:${tagOf(work, "HEAD")}`;
+    expect(c).toContain(`PULL-IMAGE=[${ref}]`);
+    expect(c).toContain(`ENV-IMAGE=[${ref}]`);
   });
 
   it("history line records from and to", async () => {
@@ -448,7 +455,7 @@ describe("update.sh in image mode", () => {
     expect(fs.existsSync(historyPath(work))).toBe(false);
   });
 
-  it("missing image, user builds: switches to build mode for this update and records it", async () => {
+  it("missing image, user builds: builds for this update only, keeps image mode, records build-fallback", async () => {
     const work = cloneWithLines();
     install(work, ["BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${OLD_REF}`]);
     advance("develop");
@@ -456,14 +463,48 @@ describe("update.sh in image mode", () => {
     const r = await run(work, "y\n", { BV_REGISTRY_URL: url });
     expect(r.code, r.out).toBe(0);
     const lines = envLines(work);
-    expect(lines).toContain("BLACKVAULT_SOURCE=build");
+    expect(lines).toContain("BLACKVAULT_SOURCE=image");
+    expect(lines.filter((l) => l.startsWith("BLACKVAULT_SOURCE="))).toHaveLength(1);
     expect(lines.filter((l) => l.startsWith("BLACKVAULT_IMAGE="))).toEqual([]);
     const c = callLines(r.calls);
     expect(c).toContain("compose build");
+    expect(c).toContain("BUILD-IMAGE=[blackvault:local]");
     expect(c).toContain("compose up -d --no-build");
+    expect(c).toContain("ENV-IMAGE=[blackvault:local]");
     expect(c.indexOf("compose build")).toBeLessThan(c.indexOf("compose stop blackvault"));
     const sha7 = git(work, "rev-parse", "HEAD").slice(0, 7);
-    expect(history(work)).toMatch(new RegExp(`^${ISO} 2026\\.11\\.1-aaaaaaa -> build@${sha7} build\n$`));
+    expect(history(work)).toMatch(new RegExp(`^${ISO} 2026\\.11\\.1-aaaaaaa -> build@${sha7} build-fallback\n$`));
+
+    // The next update pins and pulls again.
+    advance("develop");
+    fs.rmSync(calls);
+    server!.close();
+    server = undefined;
+    const url2 = await registry(200);
+    const next = await run(work, "", { BV_REGISTRY_URL: url2 });
+    expect(next.code, next.out).toBe(0);
+    expect(callLines(next.calls)).toContain("compose pull blackvault");
+    expect(envLines(work)).toContain(`BLACKVAULT_IMAGE=${REPO}:${tagOf(work, "HEAD")}`);
+    expect(history(work).split("\n").filter(Boolean)[1]).toMatch(new RegExp(` build@${sha7} -> .* image$`));
+  });
+
+  it.each([
+    ["the key step", { BV_STUB_FAIL_ON: "__never__" }, "BLACKVAULT_ENCRYPTION_KEY=abc123"],
+    ["the snapshot", { BV_STUB_FAIL_ON: "stop" }, ""],
+  ])("%s fails after the image was pulled: .env still names the running image", async (_name, stubEnv, extraLine) => {
+    const work = cloneWithLines();
+    const extra = ["BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${OLD_REF}`];
+    if (extraLine) extra.push(extraLine);
+    const env = install(work, extra);
+    if (extraLine) fs.rmSync(path.join(work, "secrets/blackvault_encryption_key"));
+    advance("develop");
+    const url = await registry(200);
+    const r = await run(work, "", { BV_REGISTRY_URL: url, ...stubEnv });
+    expect(r.code, r.out).toBe(1);
+    expect(callLines(r.calls)).toContain("compose pull blackvault");
+    expect(callLines(r.calls).filter((l) => l.startsWith("compose up"))).toEqual([]);
+    expect(envFile(work)).toBe(env);
+    expect(fs.existsSync(historyPath(work))).toBe(false);
   });
 
   it("a BLACKVAULT_IMAGE exported in the shell does not reach Compose", async () => {
@@ -473,7 +514,7 @@ describe("update.sh in image mode", () => {
     const r = await run(work, "", { BV_REGISTRY_URL: url, BLACKVAULT_IMAGE: "evil.example/x:1" });
     expect(r.code, r.out).toBe(0);
     expect(r.calls).not.toContain("evil.example");
-    expect(r.calls).toContain("ENV-IMAGE=[]");
+    expect(r.calls).toContain(`ENV-IMAGE=[${REPO}:${tagOf(work, "HEAD")}]`);
   });
 
   it("new keys read through env_value with CRLF/BOM/quotes", async () => {

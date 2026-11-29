@@ -211,21 +211,29 @@ bv_branch_ready() {
 # ---------------------------------------------------------------------------
 # bv_pull_or_build <ref>
 #
-# Gets the app image ready; starts nothing. Waits for <ref> to be published
-# (BV_IMAGE_WAIT_S, polled every BV_IMAGE_WAIT_INTERVAL_S), then runs
-# `$COMPOSE pull blackvault`. When the image did not appear, could not be
-# checked or could not be pulled, it says which and asks whether to build
-# locally (default no). A missing curl or jq is named, and nothing is
-# polled. Yes: .env gets BLACKVAULT_SOURCE=build and loses
-# BLACKVAULT_IMAGE, then `$COMPOSE build`.
-# Exit 0: the image is there (pulled or built); the caller starts it with
-# `up -d --no-build`. Exit 1: stopped, or the build failed.
-# Needs the caller's $COMPOSE (scripts/compose-provider.sh) and prompt_yes_no,
-# set_env_value and remove_env_value (scripts/public-url-prompts.sh), and runs
-# in the folder that holds .env.
+# Gets the app image ready; starts nothing and writes nothing to .env. Waits
+# for <ref> to be published (BV_IMAGE_WAIT_S, polled every
+# BV_IMAGE_WAIT_INTERVAL_S), then runs `$COMPOSE pull blackvault` with
+# BLACKVAULT_IMAGE=<ref> in its environment (a shell variable wins over .env
+# in Compose, so .env can keep the image that runs now). When the image did
+# not appear, could not be checked or could not be pulled, it says which and
+# asks whether to build locally (default no). A missing curl or jq is named,
+# and nothing is polled. Yes: `$COMPOSE build` of BV_LOCAL_IMAGE, for this
+# run only: BLACKVAULT_SOURCE stays image, so the next update pins and pulls
+# again.
+# Exit 0: the image is there. BV_UP_IMAGE is the image to start: the caller
+# runs `BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build`, then
+# bv_record_image once that start succeeded. BV_BUILT is 1 after a local
+# build, empty after a pull. Exit 1: stopped, or the build failed.
+# Needs the caller's $COMPOSE (scripts/compose-provider.sh) and prompt_yes_no
+# (scripts/public-url-prompts.sh).
+BV_LOCAL_IMAGE="blackvault:local" # docker-compose.yml's default for BLACKVAULT_IMAGE
+# shellcheck disable=SC2034 # BV_UP_IMAGE and BV_BUILT are read by the caller.
 bv_pull_or_build() {
   local ref="$1" rc=0 why
   local wait_s="${BV_IMAGE_WAIT_S:-1500}" interval="${BV_IMAGE_WAIT_INTERVAL_S:-15}"
+  BV_UP_IMAGE=""
+  BV_BUILT=""
 
   local tool missing=""
   for tool in curl jq; do
@@ -244,7 +252,8 @@ ${missing%
     case "$rc" in
     0)
       echo "Pulling $ref..."
-      if $COMPOSE pull blackvault; then
+      if BLACKVAULT_IMAGE="$ref" $COMPOSE pull blackvault; then
+        BV_UP_IMAGE="$ref"
         return 0
       fi
       why="Could not pull $ref (see above)."
@@ -260,9 +269,27 @@ ${missing%
     echo "Stopped. Nothing was started."
     return 1
   fi
-  set_env_value .env BLACKVAULT_SOURCE build || return 1
-  remove_env_value .env BLACKVAULT_IMAGE || return 1
   echo "Building BlackVault image (this may take a few minutes)..."
-  $COMPOSE build || return 1
+  echo "This build is for this run only: the next update uses the published image again."
+  BLACKVAULT_IMAGE="$BV_LOCAL_IMAGE" $COMPOSE build || return 1
+  BV_UP_IMAGE="$BV_LOCAL_IMAGE"
+  BV_BUILT=1
   return 0
+}
+
+# bv_record_image <ref>
+#
+# After a successful start of what bv_pull_or_build got: .env gets
+# BLACKVAULT_IMAGE=<ref> after a pull (left as it is when it already says
+# that), and loses BLACKVAULT_IMAGE after a local build, so Compose's
+# default, the local build, is what a later `docker compose up -d` starts.
+# Needs set_env_value and remove_env_value (scripts/public-url-prompts.sh)
+# and env_value (scripts/compose-provider.sh), and runs in the folder that
+# holds .env.
+bv_record_image() {
+  if [ -n "${BV_BUILT:-}" ]; then
+    if env_has_key BLACKVAULT_IMAGE; then remove_env_value .env BLACKVAULT_IMAGE; fi
+  elif [ "$(env_value BLACKVAULT_IMAGE)" != "$1" ]; then
+    set_env_value .env BLACKVAULT_IMAGE "$1"
+  fi
 }

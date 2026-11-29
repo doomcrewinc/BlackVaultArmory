@@ -127,6 +127,8 @@ function writeStub() {
 echo "$*" >> "${calls}"
 case "$*" in
   "compose up"*) echo "ENV-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
+  "compose pull"*) echo "PULL-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
+  "compose build"*) echo "BUILD-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
 esac
 case "$*" in
   "compose version --short") echo 2.30.1 ;;
@@ -296,13 +298,13 @@ describe("install.sh on a git checkout", () => {
     expect(callLines(r.calls).filter((l) => l.startsWith("compose up"))).toEqual([]);
   });
 
-  it("image missing, user accepts build: build mode, image key removed, built and started", async () => {
+  it("image missing, user accepts build: built locally for this run, image mode kept, no image key", async () => {
     const work = cloneWithLines();
     const url = await registry(404);
     const r = await run(work, "\n" + INSTALL_ANSWERS + "y\n", { BV_REGISTRY_URL: url });
     expect(r.code, r.out).toBe(0);
     const lines = envLines(work);
-    expect(lines).toContain("BLACKVAULT_SOURCE=build");
+    expect(lines).toContain("BLACKVAULT_SOURCE=image");
     expect(lines).toContain("BLACKVAULT_LINE=latest");
     expect(lines.filter((l) => l.startsWith("BLACKVAULT_IMAGE="))).toEqual([]);
     expect(lines.filter((l) => l.startsWith("BLACKVAULT_SOURCE="))).toHaveLength(1);
@@ -310,7 +312,9 @@ describe("install.sh on a git checkout", () => {
     expect(c).not.toContain("compose pull blackvault");
     expect(c.indexOf("compose build")).toBeGreaterThan(-1);
     expect(c.indexOf("compose build")).toBeLessThan(c.findIndex((l) => l.startsWith("compose up")));
-    expect(c).toContain("ENV-IMAGE=[]");
+    expect(c).toContain("BUILD-IMAGE=[blackvault:local]");
+    expect(c).toContain("ENV-IMAGE=[blackvault:local]");
+    expect(c).toContain("compose up -d --no-build");
   });
 
   it("registry cannot be checked: says so, and asks the same question", async () => {
@@ -419,7 +423,8 @@ describe("install.sh over an existing install", () => {
     const c = callLines(r.calls);
     expect(c).toContain("compose pull blackvault");
     expect(c).toContain("compose up -d --no-build");
-    expect(c).toContain(`ENV-IMAGE=[]`); // from .env, which the stub does not read
+    expect(c).toContain(`PULL-IMAGE=[${ref}]`);
+    expect(c).toContain(`ENV-IMAGE=[${ref}]`);
     expect(c.filter((l) => l.startsWith("compose build"))).toEqual([]);
     expect(c.indexOf("compose pull blackvault")).toBeLessThan(c.indexOf("compose up -d --no-build"));
   });
@@ -434,13 +439,42 @@ describe("install.sh over an existing install", () => {
     expect(callLines(r.calls).filter((l) => l.startsWith("compose up"))).toEqual([]);
   });
 
-  it("image mode without BLACKVAULT_IMAGE: stops, nothing started", async () => {
+  it("image mode without BLACKVAULT_IMAGE (the last update built locally): starts that build, no pull", async () => {
     const work = cloneWithLines();
-    existingInstall(work, ["BLACKVAULT_SOURCE=image"]);
+    const env = existingInstall(work, ["BLACKVAULT_SOURCE=image"]);
     const r = await run(work, "");
-    expect(r.code, r.out).toBe(1);
-    expect(r.out).toContain("BLACKVAULT_IMAGE");
-    expect(callLines(r.calls).filter((l) => l.startsWith("compose up") || l.startsWith("compose pull"))).toEqual([]);
+    expect(r.code, r.out).toBe(0);
+    expect(envFile(work)).toBe(env);
+    const c = callLines(r.calls);
+    expect(c).toContain("compose up -d");
+    expect(c).toContain("ENV-IMAGE=[]");
+    expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
+  });
+
+  it("image mode, image missing, user builds: .env loses BLACKVAULT_IMAGE only after the start, keeps image mode", async () => {
+    const work = cloneWithLines();
+    existingInstall(work, ["BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${REPO}:2026.1.2-abcdef0`]);
+    const url = await registry(404);
+    const r = await run(work, "y\n", { BV_REGISTRY_URL: url });
+    expect(r.code, r.out).toBe(0);
+    const lines = envLines(work);
+    expect(lines).toContain("BLACKVAULT_SOURCE=image");
+    expect(lines.filter((l) => l.startsWith("BLACKVAULT_IMAGE="))).toEqual([]);
+    const c = callLines(r.calls);
+    expect(c).toContain("BUILD-IMAGE=[blackvault:local]");
+    expect(c).toContain("ENV-IMAGE=[blackvault:local]");
+  });
+
+  it("a new install's BLACKVAULT_IMAGE is written only once the image started", async () => {
+    const work = cloneWithLines();
+    fs.writeFileSync(path.join(bin, "docker"), fs.readFileSync(path.join(bin, "docker"), "utf8").replace(
+      "exit 0\n", 'case "$*" in "compose up"*) exit 1 ;; esac\nexit 0\n'));
+    const url = await registry(200);
+    const r = await run(work, "\n" + INSTALL_ANSWERS, { BV_REGISTRY_URL: url });
+    expect(r.code, r.out).not.toBe(0);
+    const lines = envLines(work);
+    expect(lines).toContain("BLACKVAULT_SOURCE=image");
+    expect(lines.filter((l) => l.startsWith("BLACKVAULT_IMAGE="))).toEqual([]);
   });
 
   it.each([

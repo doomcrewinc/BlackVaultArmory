@@ -98,17 +98,15 @@ if [ -f ".env" ]; then
     # This image refuses to start without the field-encryption key; an
     # existing key is never touched.
     ensure_encryption_key || exit 1
-    if [ "$EXISTING_SOURCE" = "image" ]; then
-      EXISTING_IMAGE=$(env_value BLACKVAULT_IMAGE)
-      if [ -z "$EXISTING_IMAGE" ]; then
-        echo "ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE."
-        echo "       Run ./update.sh to set it. Nothing was started."
-        exit 1
-      fi
+    EXISTING_IMAGE=$(env_value BLACKVAULT_IMAGE)
+    # Image mode with no BLACKVAULT_IMAGE: the last update built locally
+    # (the image was not published yet); that build is started as it is.
+    if [ "$EXISTING_SOURCE" = "image" ] && [ -n "$EXISTING_IMAGE" ]; then
       echo "Image: $EXISTING_IMAGE"
       bv_pull_or_build "$EXISTING_IMAGE" || exit 1
       echo "Starting with existing configuration..."
-      $COMPOSE up -d --no-build
+      BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build
+      bv_record_image "$EXISTING_IMAGE"
       exit 0
     fi
     echo "Starting with existing configuration..."
@@ -366,7 +364,8 @@ EOF
   fi
   # BLACKVAULT_SOURCE absent means build: a ZIP install writes it anyway.
   if [ "$SOURCE" = "image" ]; then
-    printf 'BLACKVAULT_LINE=%s\nBLACKVAULT_SOURCE=image\nBLACKVAULT_IMAGE=%s\n' "$LINE" "$IMAGE_REF" >> .env
+    # BLACKVAULT_IMAGE is added once the image has started (bv_record_image).
+    printf 'BLACKVAULT_LINE=%s\nBLACKVAULT_SOURCE=image\n' "$LINE" >> .env
   else
     printf 'BLACKVAULT_SOURCE=build\n' >> .env
   fi
@@ -386,7 +385,8 @@ ensure_encryption_key || exit 1
 
 # ── Get the image and start ───────────────────────────────────
 # Image mode: pull the pinned image, or, if it is not there, build it only
-# when the user says so (bv_pull_or_build, scripts/image-ref.sh).
+# when the user says so (bv_pull_or_build, scripts/image-ref.sh). .env gets
+# BLACKVAULT_IMAGE only once that image has started.
 echo ""
 if [ "$SOURCE" = "image" ]; then
   if ! bv_pull_or_build "$IMAGE_REF"; then
@@ -394,7 +394,8 @@ if [ "$SOURCE" = "image" ]; then
   fi
   echo ""
   echo "Starting BlackVault..."
-  $COMPOSE up -d --no-build
+  BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build
+  bv_record_image "$IMAGE_REF"
 else
   echo "Building BlackVault image (this may take a few minutes)..."
   $COMPOSE build
