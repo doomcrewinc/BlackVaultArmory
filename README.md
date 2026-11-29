@@ -314,7 +314,9 @@ A **line** says which branch your install follows. It is `BLACKVAULT_LINE` in `.
 | `develop` | `develop` | Every change, as soon as it is merged and its image is built. Not separately tested. |
 
 A new install in a Git checkout asks which line to follow (Enter = `latest`) and writes
-`BLACKVAULT_LINE` and `BLACKVAULT_SOURCE=image` to `.env`. `update.sh` / `update.bat` then pulls,
+`BLACKVAULT_LINE` and `BLACKVAULT_SOURCE=image` to `.env`. Until the first promotion, `master` has
+no image installs: an install or update with `BLACKVAULT_LINE=latest` warns that the line is not
+ready yet and stays on `develop` (the branch a clone starts on), running `develop`'s image. `update.sh` / `update.bat` then pulls,
 works out the image of the commit that is checked out, downloads it and starts it. The image is
 named by the commit, `ghcr.io/doomcrewinc/blackvaultarmory:<year.month.day>-<sha>`, for example
 `ghcr.io/doomcrewinc/blackvaultarmory:2026.9.26-81f8b3a`. The tag is also the version the Settings
@@ -338,8 +340,10 @@ line's branch and starts again from that branch's own script. The rules:
 - `latest` to `develop` is always allowed.
 - `develop` to `latest` is **refused** while `master` does not contain the version you are
   running: running `master` then would start an older version on a database a newer one may have
-  changed. The script says so and changes nothing. Wait for the next promotion and run the update
-  again, or stay on `develop`.
+  changed. The script says so and stops before anything is rebuilt or restarted: the running
+  version keeps running and `.env` is unchanged. The checkout itself has already been pulled to the
+  newest `develop` commit by then (the pull comes before the switch). Wait for the next promotion
+  and run the update again, or set `BLACKVAULT_LINE=develop`.
 - A checkout with local changes, or a local branch with commits GitHub does not have, is not
   switched: the script stops and says so.
 - If the line's branch has no image installs yet (`WARNING: the ... line is not ready yet`), the
