@@ -176,9 +176,10 @@ wait_healthy() {
 # hardlinks the origin's files, and aborts ("hardlink different from source")
 # when the auto-maintenance the fetch started rewrites one of them meanwhile.
 make_origin() {
-  as_user_in "$HOME_DIR" "git -c init.defaultBranch='$1' init -q --bare '$ORIGIN' &&
-    git -C '$ORIGIN' fetch -q '$BUNDLE' 'refs/bv-promote/$2:refs/heads/$1' &&
-    git clone -q --no-local --branch '$1' '$ORIGIN' '$APP'"
+  local branch="$1" ref="$2"
+  as_user_in "$HOME_DIR" "git -c init.defaultBranch='$branch' init -q --bare '$ORIGIN' &&
+    git -C '$ORIGIN' fetch -q '$BUNDLE' 'refs/bv-promote/$ref:refs/heads/$branch' &&
+    git clone -q --no-local --branch '$branch' '$ORIGIN' '$APP'"
 }
 
 # install_answers SHA LINE: what a person types into SHA's install.sh, one
