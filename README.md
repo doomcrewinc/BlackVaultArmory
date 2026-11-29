@@ -403,9 +403,14 @@ arrow on the last line of `update-history.log`.
 
 > ⚠️ **If the update applied a database migration, putting the old image back is not enough.**
 > BlackVault applies pending migrations when it starts, and nothing undoes them. An older image
-> started on a database a newer one has migrated can fail to read or write it, or run and
-> mis-handle data. Treat every update that may have changed the database as needing its snapshot
-> restored. You cannot tell from the outside which updates did, so when in doubt, restore it.
+> started on a database a newer one has migrated does not warn you: it reports "No pending
+> migrations" and starts healthy, so a clean start proves nothing. What it does next depends on
+> the migration. It can run normally while the newer version's features are simply gone; it can
+> quietly lose data (an item deleted there takes the newer version's records of it, such as its
+> photos, out of the database but leaves their files on disk); or, when the migration removed or
+> renamed something it still uses, it can fail to read or write. Treat every update that may have
+> changed the database as needing its snapshot restored. You cannot tell from the outside which
+> updates did, so when in doubt, restore it.
 
 Do this in order, from the BlackVault folder. First stop BlackVault:
 
