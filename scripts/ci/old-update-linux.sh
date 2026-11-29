@@ -104,7 +104,8 @@ sudo -u "$TEST_USER" -H bash -c "
   set -e
   git init -q --bare -b $BRANCH '$ORIGIN'
   git -C '$SRC' push -q '$ORIGIN' $OLD_SHA:refs/heads/$BRANCH
-  git clone -q -b $BRANCH '$ORIGIN' '$OLD'
+  # --no-local: no hardlinks into an origin the push's auto-maintenance may be rewriting.
+  git clone -q --no-local -b $BRANCH '$ORIGIN' '$OLD'
   git -C '$OLD' config user.email ci@example.invalid
   git -C '$OLD' config user.name ci
   # $OLD_SHA stores install.bat and update.bat with CRLF while its
