@@ -2336,9 +2336,9 @@ $envText = [IO.File]::ReadAllText((Join-Path $work ".env"))
 Assert ($envText -notmatch "(?m)^BLACKVAULT_SOURCE=") ".env gained no BLACKVAULT_SOURCE"
 Assert ($envText -notmatch "(?m)^BLACKVAULT_IMAGE=") ".env gained no BLACKVAULT_IMAGE"
 Assert ($envText -notmatch "(?m)^BLACKVAULT_LINE=") ".env gained no BLACKVAULT_LINE"
-Assert ($r.StubLog -match "compose build") "the update built the image from source"
-Assert ($r.StubLog -notmatch "compose pull") "nothing was pulled from a registry"
-Assert ($r.StubLog -notmatch "--no-build") "the new image was started with a build, not --no-build"
+Assert ($r.StubLog -match "(?m)^compose build") "the update built the image from source"
+Assert ($r.StubLog -notmatch "(?m)^compose pull") "nothing was pulled from a registry"
+Assert ($r.StubLog -notmatch "(?m)^compose up .*--no-build") "the new image was started with a build, not --no-build"
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario DS1

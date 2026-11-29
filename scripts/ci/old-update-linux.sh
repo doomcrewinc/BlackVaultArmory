@@ -39,11 +39,14 @@ as_user() { sudo -u "$TEST_USER" -H bash -c "cd '$OLD' && $*"; }
 has() { grep -q -- "$2" <<<"$1"; }
 
 dump_logs() {
+  trap - ERR EXIT
   echo "::group::container logs (on failure)"
   as_user "docker compose logs --no-color --tail 200" || true
   echo "::endgroup::"
 }
 trap 'dump_logs' ERR
+# fail() exits without an ERR trap firing, so logs are dumped on any non-zero exit.
+trap '[ $? -eq 0 ] || dump_logs' EXIT
 
 wait_healthy() {
   local status=""
@@ -58,17 +61,24 @@ wait_healthy() {
 # The image the running container was created from, as the name it was asked for.
 container_image() { docker inspect --format '{{.Config.Image}}' blackvault; }
 
+# assert_build_mode LABEL [IMAGE]: .env has none of the three image keys and the
+# container does not run a registry image; with IMAGE, it runs exactly that one.
 assert_build_mode() {
-  local label="$1" envtxt image
+  local label="$1" want="${2:-}" envtxt image
   envtxt=$(sudo cat "$OLD/.env")
   for k in BLACKVAULT_SOURCE BLACKVAULT_IMAGE BLACKVAULT_LINE; do
     if has "$envtxt" "^$k="; then fail "$label: .env gained $k"; fi
   done
   image=$(container_image)
-  [ "$image" = "blackvault:local" ] || fail "$label: the container runs '$image', want the local build blackvault:local"
   if has "$image" "ghcr"; then fail "$label: the container runs a registry image ($image)"; fi
+  if [ -n "$want" ] && [ "$image" != "$want" ]; then
+    fail "$label: the container runs '$image', want the local build $want"
+  fi
   echo "$label: .env has none of the three image keys; container image $image"
 }
+
+# The one-time setup-token banner is a secret: keep it out of the CI log.
+show_output() { grep -vi 'setup token' <<<"$1" || true; }
 
 step "the OLD install: 663523c, built from source"
 git cat-file -e "$OLD_SHA^{commit}" || fail "$OLD_SHA is not in this checkout (the job needs fetch-depth: 0)"
@@ -109,6 +119,8 @@ BLACKVAULT_ALLOW_DIRECT_ACCESS=true
 ENVEOF
 as_user "docker compose up -d --build"
 wait_healthy
+# 663523c's compose file has no image: line (Compose names the image after the
+# project); blackvault:local appears once this tree's compose file is pulled.
 assert_build_mode "before the update"
 endstep
 
@@ -121,14 +133,14 @@ set +e
 OUT=$(printf '\n\n\n' | as_user "./update.sh" 2>&1)
 RC=$?
 set -e
-echo "$OUT"
+show_output "$OUT"
 [ "$RC" = 0 ] || fail "the old update.sh exited $RC"
 has "$OUT" "Pulling latest updates from GitHub" || fail "the old script did not pull"
 has "$OUT" "Rebuilding BlackVault image" || fail "the old script did not rebuild"
 if has "$OUT" "Restarting the update"; then fail "the old script re-executed itself (it cannot)"; fi
 [ "$(as_user "git rev-parse HEAD")" = "$NEW_SHA" ] || fail "the pull did not bring this tree"
 cmp -s update.sh <(as_user "cat update.sh") || fail "the pull did not replace update.sh with this tree's"
-assert_build_mode "after the old script"
+assert_build_mode "after the old script" blackvault:local
 [ -d "$OLD/secrets" ] || fail "secrets/ is missing: Compose cannot create the container without it"
 if sudo test -e "$OLD/secrets/blackvault_encryption_key"; then fail "the old script created a key (it cannot)"; fi
 if sudo test -e "$OLD/update-history.log"; then fail "the old script wrote update-history.log (it cannot)"; fi
@@ -139,11 +151,11 @@ set +e
 OUT=$(printf '\n\n\n' | as_user "./update.sh" 2>&1)
 RC=$?
 set -e
-echo "$OUT"
+show_output "$OUT"
 [ "$RC" = 0 ] || fail "update.sh exited $RC on the second run"
 sudo test -f "$OLD/secrets/blackvault_encryption_key" || fail "the key was not created"
 wait_healthy
-assert_build_mode "after this tree's update.sh"
+assert_build_mode "after this tree's update.sh" blackvault:local
 HIST=$(sudo cat "$OLD/update-history.log")
 echo "$HIST"
 [ "$(wc -l <<<"$HIST")" = 1 ] || fail "update-history.log should hold exactly one line"
