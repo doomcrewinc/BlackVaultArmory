@@ -4334,7 +4334,7 @@ Assert ($calls[[Array]::IndexOf($calls, "compose pull blackvault") + 1] -eq "ENV
 Assert ($calls[[Array]::IndexOf($calls, "compose up -d --no-build") + 2] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "so did the start"
 $reqs = Get-RegistryRequests
 Assert (@($reqs | Where-Object { $_ -like "/token*|" }).Count -ge 1) "asked for a token, with no Authorization header"
-Assert (@($reqs | Where-Object { $_ -like "/v2/doomcrewinc/blackvaultarmory/manifests/*|Authorization: Bearer anon-token" }).Count -ge 1) "the manifest request carried the token as a header (curl.exe -K -)"
+Assert (@($reqs | Where-Object { $_ -like "/v2/doomcrewinc/blackvaultarmory/manifests/*|Authorization: Bearer anon-token" }).Count -ge 1) "the manifest request carried the token as a header (curl.exe -K <file>)"
 Assert ($r.Output -notmatch "anon-token") "the token is never printed"
 Show-EvidenceIfFailed $r
 

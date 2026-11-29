@@ -124,12 +124,14 @@ describe("a line switch never lets cmd.exe read the replaced file", () => {
 describe("the registry", () => {
   const sub = () => block(BAT.install, "image_published");
 
-  it("is asked with curl.exe; the token is piped to `curl.exe -K -`, never put on a command line", () => {
+  it("is asked with curl.exe; the token reaches `curl.exe -K <file>` from a BOM-free file, never a command line", () => {
     const s = sub();
-    expect(s).toContain("| & curl.exe ");
-    expect(s).toContain(" -K - ");
-    expect(s).toMatch(/\('header = ' \+ \$q \+ 'Authorization: Bearer ' \+ \$token \+ \$q\) \| & curl\.exe/);
-    // The token is never an argument: Bearer appears only in that piped config.
+    expect(s).toContain(" -K $cfg ");
+    expect(s).not.toContain(" -K - ");
+    expect(s).toMatch(/\[IO\.File\]::WriteAllText\(\$cfg, \('header = ' \+ \$q \+ 'Authorization: Bearer ' \+ \$token \+ \$q \+ \[char\]10\), \[Text\.UTF8Encoding\]::new\(\$false\)\)/);
+    // The file lives in the per-run folder that is removed afterwards.
+    expect(s).toContain("$cfg = Join-Path $d 'auth'");
+    // The token is never an argument: Bearer appears only in that config file.
     expect(s.match(/Bearer/g)).toHaveLength(1);
     // curl.exe runs only from that PowerShell line, twice: the token request and the manifest request.
     expect(s.match(/& curl\.exe /g)).toHaveLength(2);
