@@ -106,6 +106,36 @@ TARGET_TAG="$(bv_image_tag "$TARGET_SHA")"
 IMAGE_REPO="${IMAGE_REF%:*}"
 [[ "${IMAGE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "IMAGE_DIGEST must be sha256:<64 hex>"
 
+# Step time limits, in seconds. Their sum, plus the health waits (4 min after
+# an install, 2 after the update) and the few seconds of API calls, stays
+# several minutes under the leg's job limit in promote.yml (fresh 30 min:
+# 10+3+2+4 = 19; upgrade 45 min: 16+12+3+2+4+2 = 39), so a step that hangs is
+# stopped here, and the EXIT trap still prints the app's log, before the job
+# limit kills everything. A timed-out step fails like any other (exit 124).
+if [ "$MODE" = "fresh" ]; then
+  T_INSTALL=600
+else
+  T_INSTALL=960
+fi
+T_UPDATE=720
+T_PULL=180
+T_MIGRATE=120
+T_LOGS=60
+# timeout_for SECONDS CMD...: TERM after SECONDS, KILL 20 s later.
+timeout_for() {
+  local s="$1"
+  shift
+  timeout -k 20 "$s" "$@"
+}
+# step_failed WHAT RC SECONDS: why a timed step failed.
+step_failed() {
+  if [ "$2" -eq 124 ] || [ "$2" -eq 137 ]; then
+    echo "$1 did not finish within $3 s"
+  else
+    echo "$1 exited $2"
+  fi
+}
+
 WORK="$(mktemp -d)"
 chmod 700 "$WORK"
 # Read by the test user: the bundle and the installer's answers. No secrets.
@@ -117,7 +147,7 @@ JAR="$WORK/cookies"
 dump_logs() {
   sudo test -d "$APP" || return 0
   echo "::group::container logs (on failure)"
-  as_user "docker compose logs --no-color --tail 200" 2>&1 | redact || true
+  timeout_for "$T_LOGS" sudo -u "$TEST_USER" -H bash -c "cd '$APP' && docker compose logs --no-color --tail 200" 2>&1 | redact || true
   echo "::endgroup::"
 }
 on_exit() {
@@ -128,10 +158,11 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# Waits until the blackvault container reports healthy (or fails after ~4 min).
+# wait_healthy [SECONDS]: until the blackvault container reports healthy, or
+# fails after SECONDS (default 240).
 wait_healthy() {
-  local status=""
-  for _ in $(seq 1 80); do
+  local status="" tries=$(((${1:-240} + 2) / 3))
+  for _ in $(seq 1 "$tries"); do
     status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' blackvault 2>/dev/null || true)
     [ "$status" = "healthy" ] && return 0
     sleep 3
@@ -168,11 +199,11 @@ run_install() {
   local rc=0
   install_answers "$1" "$2" >"$SHARE/install-answers"
   chmod 644 "$SHARE/install-answers"
-  timeout 1200 sudo -u "$TEST_USER" -H bash -c \
+  timeout_for "$T_INSTALL" sudo -u "$TEST_USER" -H bash -c \
     "cd '$APP' && BV_IMAGE_WAIT_S=300 BV_IMAGE_WAIT_INTERVAL_S=10 ./install.sh" \
     <"$SHARE/install-answers" >"$WORK/install.log" 2>&1 || rc=$?
   redact <"$WORK/install.log" | tail -n 60
-  [ "$rc" -eq 0 ] || fail "install: install.sh exited $rc (output above)"
+  [ "$rc" -eq 0 ] || fail "install: $(step_failed install.sh "$rc" "$T_INSTALL") (output above)"
 }
 
 # check_image REF [DIGEST]: .env pins REF in image mode, the container runs
@@ -188,7 +219,7 @@ check_image() {
   echo "image: .env pins $ref and the container runs it ($running)"
   if [ -n "$digest" ]; then
     echo "image: RepoDigests of $ref: $(docker image inspect --format '{{json .RepoDigests}}' "$ref")"
-    timeout 600 docker pull -q "$IMAGE_REPO@$digest" >/dev/null || fail "image: cannot pull $IMAGE_REPO@$digest"
+    timeout_for "$T_PULL" docker pull -q "$IMAGE_REPO@$digest" >/dev/null || fail "image: cannot pull $IMAGE_REPO@$digest"
     by_digest="$(docker image inspect --format '{{.Id}}' "$IMAGE_REPO@$digest")"
     [ "$running" = "$by_digest" ] ||
       fail "image: the container runs $running, and the digest the gate checked ($digest) is $by_digest"
@@ -200,13 +231,13 @@ check_image() {
 # installed image, finds no pending or failed migration.
 check_migrations() {
   local out rc=0
-  out="$(timeout 300 sudo -u "$TEST_USER" -H bash -c \
+  out="$(timeout_for "$T_MIGRATE" sudo -u "$TEST_USER" -H bash -c \
     "cd '$APP' && docker compose run --rm -T blackvault node node_modules/prisma/build/index.js migrate status --schema prisma/$DB/schema.prisma" \
     2>&1)" || rc=$?
   echo "$out" | redact | tail -n 30
   echo "app log, migrate deploy:"
   as_user "docker compose logs --no-color blackvault" 2>&1 | grep -iE 'migration|P30[0-9]{2}' | redact | tail -n 20 || true
-  [ "$rc" -eq 0 ] || fail "migrations: prisma migrate status exited $rc (output above)"
+  [ "$rc" -eq 0 ] || fail "migrations: $(step_failed "prisma migrate status" "$rc" "$T_MIGRATE") (output above)"
   has "$out" "Database schema is up to date" || fail "migrations: prisma migrate status does not say the schema is up to date"
   echo "migrations: every migration is applied ($DB)"
 }
@@ -304,6 +335,10 @@ if [ "$MODE" = "upgrade" ]; then
   [ "$FROM_SHA" != "$TARGET_SHA" ] || fail "the upgrade starts at the target itself"
   git merge-base --is-ancestor "$FROM_SHA" "$TARGET_SHA" ||
     fail "${FROM_SHA:0:7} is not an ancestor of the target: the installed update.sh's git pull could not fast-forward"
+  # The leg checks below that the installed update.sh hands over to the pulled
+  # one; a start point whose update.sh cannot is too old to start from.
+  has "$(git show "$FROM_SHA:update.sh" 2>/dev/null)" "Restarting the update with the new update.sh" ||
+    fail "start point too old: ${FROM_SHA:0:7}'s update.sh does not hand over to the pulled update.sh. Set upgrade_from to a later version."
   git cat-file -e "$FROM_SHA:scripts/public-url-prompts.sh" 2>/dev/null ||
     fail "${FROM_SHA:0:7} predates the installer this test drives (no scripts/public-url-prompts.sh). Set upgrade_from to a later version."
   FROM_IMAGE_TAG="$(bv_image_tag "$FROM_SHA")"
@@ -349,7 +384,7 @@ if [ "$MODE" = "fresh" ]; then
   verify "$JAR"
   endstep
 
-  as_user "docker compose down" || true
+  timeout_for "$T_LOGS" sudo -u "$TEST_USER" -H bash -c "cd '$APP' && docker compose down" || true
   echo "fresh install of $IMAGE_REF on $DB verified"
   exit 0
 fi
@@ -385,7 +420,7 @@ fi
 printf 'y\n' >"$SHARE/update-answers" # the public URL is still current
 chmod 644 "$SHARE/update-answers"
 UPDATE_RC=0
-timeout 1500 sudo -u "$TEST_USER" -H bash -c \
+timeout_for "$T_UPDATE" sudo -u "$TEST_USER" -H bash -c \
   "cd '$APP' && BV_IMAGE_WAIT_S=300 BV_IMAGE_WAIT_INTERVAL_S=10 ./update.sh $UPDATE_ARGS" \
   <"$SHARE/update-answers" >"$WORK/update.log" 2>&1 || UPDATE_RC=$?
 redact <"$WORK/update.log" | tail -n 80
@@ -408,8 +443,8 @@ check_migrations
 endstep
 
 step "update: exit status and health"
-[ "$UPDATE_RC" -eq 0 ] || fail "update: update.sh exited $UPDATE_RC (output above)"
-wait_healthy
+[ "$UPDATE_RC" -eq 0 ] || fail "update: $(step_failed update.sh "$UPDATE_RC" "$T_UPDATE") (output above)"
+wait_healthy 120
 check_health "$TARGET_TAG"
 HISTORY="$(sudo tail -n 1 "$APP/update-history.log" 2>/dev/null || true)"
 echo "update-history.log: $HISTORY"
@@ -421,5 +456,5 @@ check_login "$WORK/cookies-after"
 verify "$WORK/cookies-after"
 endstep
 
-as_user "docker compose down" || true
+timeout_for "$T_LOGS" sudo -u "$TEST_USER" -H bash -c "cd '$APP' && docker compose down" || true
 echo "upgrade ${FROM_SHA:0:7} -> $IMAGE_REF on $DB verified"

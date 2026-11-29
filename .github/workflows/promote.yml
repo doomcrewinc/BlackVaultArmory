@@ -23,7 +23,7 @@ name: Promote
 #   retag         point :latest at image_digest (scripts/ci/promote-retag.sh),
 #                 refusing if the pinned tag has been re-pushed since the gate
 #   report        always runs; the summary's final word, from every job's
-#                 result (scripts/ci/promote-report.sh)
+#                 result (an inline step: the job has no scope to check out)
 #
 # A job that comes between gate and promote lists gate in its `needs:` and is
 # added to promote's `needs:`; promote then runs only when it succeeded.
@@ -305,7 +305,11 @@ jobs:
     # amd64 only (spec): ubuntu-latest is an x86_64 runner. arm64 is the same
     # source, and publish.yml builds and pushes that architecture itself.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Per leg: an upgrade installs, and may build, the start point and then
+    # updates, so it gets longer than a fresh install. The step timeouts in
+    # promote-install-test.sh add up to less than these, so a step that
+    # hangs is stopped by the script, which still prints the app's log.
+    timeout-minutes: ${{ matrix.timeout }}
 
     permissions:
       # Read-only: the checkout. The legs pull the image anonymously, as an
@@ -319,6 +323,11 @@ jobs:
       matrix:
         mode: [fresh, upgrade]
         db: [sqlite, postgres]
+        include:
+          - mode: fresh
+            timeout: 30
+          - mode: upgrade
+            timeout: 45
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
