@@ -18,6 +18,9 @@ const dockerOk =
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bv-compose-image-"));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
+/** The parts of a rendered service these tests read. */
+type Service = { image?: string; build?: { context?: string } };
+
 /** Renders the compose file with an env file holding `env`; returns the service map. */
 function render(name: string, env: string, profile?: string) {
   const envFile = path.join(scratch, `${name}.env`);
@@ -30,20 +33,20 @@ function render(name: string, env: string, profile?: string) {
   args.push("config", "--format", "json");
   const r = spawnSync("timeout", args, { encoding: "utf8", cwd: ROOT, env: childEnv });
   expect(r.status, r.stderr).toBe(0);
-  return JSON.parse(r.stdout).services as Record<string, any>;
+  return JSON.parse(r.stdout).services as Record<string, Service>;
 }
 
 describe.skipIf(!dockerOk)("docker-compose.yml image selection", () => {
   it("defaults to the local tag and keeps build", () => {
     const svc = render("none", "").blackvault;
     expect(svc.image).toBe("blackvault:local");
-    expect(svc.build.context).toBe(ROOT);
+    expect(svc.build?.context).toBe(ROOT);
   });
 
   it("uses BLACKVAULT_IMAGE when set, still with build", () => {
     const svc = render("pinned", `BLACKVAULT_IMAGE=${PINNED}\n`).blackvault;
     expect(svc.image).toBe(PINNED);
-    expect(svc.build.context).toBe(ROOT);
+    expect(svc.build?.context).toBe(ROOT);
   });
 
   it("falls back to the local tag when BLACKVAULT_IMAGE is empty", () => {
