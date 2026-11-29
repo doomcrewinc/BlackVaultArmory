@@ -8,24 +8,23 @@
 #
 # The mapping:
 #
-#   master   ->  <image>:<calver>-<sha7>   and  <image>:latest
 #   develop  ->  <image>:<calver>-<sha7>   and  <image>:develop
-#   anything else -> nothing, exit 1
+#   anything else (master included) -> nothing, exit 1
 #
 # Every build gets the immutable <calver>-<sha7> tag, so any deploy can be
 # pinned to an exact commit and rolled back to one. The floating tag is the
-# convenience alias for "current" on that line.
+# convenience alias for "current" on the develop line.
 #
 # WHY THE UNMAPPED CASE FAILS RATHER THAN FALLING BACK:
 # a fallback is how a floating tag gets published by accident. There is no
 # default arm; a ref this file does not name publishes nothing at all.
 #
-# WHY :latest CANNOT COME FROM develop:
-# the string "latest" is produced in exactly one place, the `master` arm of
-# floating_tag_for. develop reaches a different arm. A second, redundant
-# assertion in derive() re-checks the result, so even an edit that broke the
-# case statement would fail the build rather than overwrite the tag every
-# installed user pulls. Both halves are covered by the test file.
+# WHY A BUILD CANNOT PRODUCE :latest:
+# floating_tag_for has no arm that prints "latest"; that tag is moved only by
+# promote.yml's re-tag of a tested develop image. A second, redundant
+# assertion in derive() re-checks the result, so even an edit that added such
+# an arm would fail the build rather than overwrite the tag every installed
+# user pulls. Both halves are covered by the test file.
 #
 set -euo pipefail
 
@@ -38,7 +37,6 @@ IMAGE="${IMAGE:-ghcr.io/doomcrewinc/blackvaultarmory}"
 # for a ref that is not allowed to publish.
 floating_tag_for() {
   case "$1" in
-  master) printf 'latest\n' ;;
   develop) printf 'develop\n' ;;
   *) return 1 ;;
   esac
@@ -65,23 +63,21 @@ calver_for_commit() { bv_calver_for_commit "$@"; }
 # first, then the floating one.
 derive() {
   local branch="$1" sha_full="$2"
-  local floating calver sha7 full
+  local floating full
 
   if ! floating="$(floating_tag_for "$branch")"; then
     echo "::error::refusing to publish: '$branch' is not a publishing branch" >&2
     return 1
   fi
 
-  # Redundant on purpose. If a future edit ever let a non-master ref fall into
-  # the master arm, this stops the push instead of overwriting :latest.
-  if [ "$branch" != "master" ] && [ "$floating" = "latest" ]; then
+  # Redundant on purpose. If a future edit ever let a ref resolve to latest,
+  # this stops the push instead of overwriting :latest.
+  if [ "$floating" = "latest" ]; then
     echo "::error::refusing to publish: '$branch' resolved to the :latest tag" >&2
     return 1
   fi
 
-  sha7="${sha_full:0:7}"
-  calver="$(calver_for_commit "$sha_full")"
-  full="$calver-$sha7"
+  full="$(bv_image_tag "$sha_full")"
 
   printf '%s:%s\n%s:%s\n' "$IMAGE" "$full" "$IMAGE" "$floating"
 }

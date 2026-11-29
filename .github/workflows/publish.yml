@@ -1,14 +1,17 @@
 name: Publish image
 
-# Continuous delivery, not tagged releases. Every merge that lands on a
-# publishing branch ships an image.
+# Continuous delivery, not tagged releases. Every merge to develop ships an
+# image.
 #
-#   master   ->  :latest   + :<calver>-<sha7>
 #   develop  ->  :develop  + :<calver>-<sha7>
 #
 # The immutable :<calver>-<sha7> is pushed by EVERY build, so any deploy can be
-# pinned to an exact commit and rolled back to one. The floating tag is only an
-# alias for "current" on that line.
+# pinned to an exact commit and rolled back to one. :develop is only an alias
+# for "current" on that line.
+#
+# A build never pushes :latest. That tag moves only when promote.yml re-tags a
+# develop image that has passed its tests, so master (and every install on the
+# latest line) only ever gets an image that was tested before it was promoted.
 #
 # This replaces the tag-triggered release.yml, which never executed once: no
 # tag was ever pushed to this repository. The branch/tag mapping now lives in
@@ -17,7 +20,7 @@ name: Publish image
 # only the real thing could exercise.
 on:
   push:
-    branches: [master, develop]
+    branches: [develop]
 
 # DELIBERATELY NOT cancel-in-progress.
 #
@@ -29,10 +32,8 @@ on:
 #
 # Continuous publishing makes this MORE important than it was under tags, not
 # less: two merges minutes apart are now routine, where two tag pushes minutes
-# apart were not. The group is per-ref, so successive merges to the same branch
-# QUEUE behind each other and each finishes its own push, while a develop build
-# and a master build — which write disjoint floating tags — still run in
-# parallel.
+# apart were not. The group is per-ref, so successive merges to develop QUEUE
+# behind each other and each finishes its own push.
 #
 # Because runs queue, a run that hangs holds up every merge behind it. Each job
 # below therefore has a time limit: a hung build fails and lets the next run
@@ -41,7 +42,7 @@ on:
 # Known and accepted: GitHub cancels a *pending* run when a newer one queues
 # behind the same group, so a third merge landing while the first is still
 # building can skip the middle commit's image. Nothing half-pushed is ever
-# cancelled, `latest` always ends up on the newest build, and a skipped commit
+# cancelled, `develop` always ends up on the newest build, and a skipped commit
 # can be published by re-running its workflow run from the Actions tab.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -202,7 +203,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # The tags come from the derive step, NOT from a list here, because
-      # :latest must be reachable only from master. See that script for the
+      # a build must never be able to push :latest. See that script for the
       # reasoning and its test file for the proof. They reach this script as
       # environment data, never as script text.
       - name: Create the manifest list and push the tags
