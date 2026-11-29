@@ -342,10 +342,9 @@ BLACKVAULT_DATABASE_URL=postgresql://blackvault:$pw@db:5432/blackvault
 EOF
   fi
   as_in "$dir" "umask 077 && openssl rand -hex 32 > secrets/blackvault_encryption_key && chmod 600 secrets/blackvault_encryption_key .env"
-  # The image the job built for install A, under the name this folder's
-  # compose project expects: no second build.
-  docker tag app-blackvault "$name-blackvault"
-  as_in "$dir" "docker compose config --images" | grep -qx "$name-blackvault" || fail "$dir: the compose project does not use the image $name-blackvault"
+  # The image the job built for install A: every compose project runs
+  # blackvault:local when BLACKVAULT_IMAGE is unset, so no second build.
+  as_in "$dir" "docker compose config --images" | grep -qx "blackvault:local" || fail "$dir: the compose project does not use the image blackvault:local"
   up
   expect "$name: the uploads and database folders the host user made are 1001:1001 (the entrypoint)" eq "$(sudo stat -c '%u:%g' "$dir/data/uploads" "$dir/data/db" | tr '\n' ' ')" "1001:1001 1001:1001 "
   expect "$name: the fresh backup folder is 1001:1001 mode 700" eq "$(sudo stat -c '%u:%g %a' "$dir/data/backups")" "1001:1001 700"
@@ -528,7 +527,7 @@ failing_restore() {
 step "0. install A as encryption-key-linux.sh left it"
 PROVIDER[$A]=sqlite
 [ -f "$A/data/db/vault.db" ] || fail "$A has no database: run scripts/ci/encryption-key-linux.sh first"
-docker image inspect app-blackvault >/dev/null 2>&1 || fail "the image app-blackvault does not exist"
+docker image inspect blackvault:local >/dev/null 2>&1 || fail "the image blackvault:local does not exist"
 command -v jq >/dev/null && command -v sqlite3 >/dev/null && command -v xxd >/dev/null || fail "jq, sqlite3 and xxd are needed"
 printf '%s\n' "$PASSPHRASE" | secret_file "$PASSFILE"
 expect "the passphrase file is 600 $TEST_USER" eq "$(sudo stat -c '%a %U' "$PASSFILE")" "600 $TEST_USER"

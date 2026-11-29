@@ -391,7 +391,7 @@ jobs:
       # entrypoint warns and starts anyway, and a real backup then works when
       # the app can write there and fails naming the folder when it cannot.
       - name: Full backups, the entrypoint and a backup folder that refuses chown
-        run: ./scripts/ci/full-backup-entrypoint-linux.sh app-blackvault
+        run: ./scripts/ci/full-backup-entrypoint-linux.sh blackvault:local
 
       # Takes over the install the first step left (its header has the list).
       - name: Full backups, backup / restore / rollback / re-encrypt (SQLite and PostgreSQL)
