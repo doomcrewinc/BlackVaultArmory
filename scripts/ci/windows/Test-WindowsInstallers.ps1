@@ -174,7 +174,10 @@ function Invoke-Bat {
     # the folder cmd.exe starts in (default: -Dir). Together they start a script
     # by a quoted RELATIVE name from another folder (scenario RS15).
     [string]$InvokeAs = "",
-    [string]$WorkDir = ""
+    [string]$WorkDir = "",
+    # The PATH after the stub folder (default: this process's PATH). Image
+    # mode's "git missing" scenario passes one without git.
+    [string]$PathOverride = ""
   )
   $answerFile = Join-Path $Dir "__answers.txt"
   # @() because an `if` that yields an empty array yields $null, and
@@ -193,7 +196,8 @@ function Invoke-Bat {
     [Environment]::SetEnvironmentVariable($k, $vars[$k])
   }
   $oldPath = $env:PATH
-  $env:PATH = "$StubDir;$oldPath"   # the stub must win over any real docker
+  $rest = if ($PathOverride) { $PathOverride } else { $oldPath }
+  $env:PATH = "$StubDir;$rest"   # the stub must win over any real docker
 
   # RUN FROM THE SCRIPT'S OWN FOLDER. cmd.exe inherits this process's working
   # directory, and a user double-clicking the .bat gets the folder it lives in.
@@ -4042,6 +4046,819 @@ Assert ($envDump -ne "MISSING" -and $envDump -notmatch "BLACKVAULT_DATABASE_URL=
 Assert ($r.Output -notmatch "did not finish within") "no time-limit message"
 Show-EvidenceIfFailed $r
 
+# ================================================================ image mode
+# install.bat and update.bat on a git checkout follow a line (latest =
+# master, develop = develop) and run the published image pinned to the
+# checked-out commit. These scenarios mirror scripts/installers-image-mode.test.ts
+# and scripts/update-image-mode.test.ts (same names, "install.sh" read as
+# install.bat), with what batch cannot do the same way said where it differs.
+#
+# The registry is a small HTTP server in a background job (a TcpListener, so
+# no URL reservation or administrator right is needed), reached through
+# BV_REGISTRY_URL. It answers /token with an anonymous token and every
+# manifest request with the status in its "status" file (200 = an index with
+# linux/amd64 and linux/arm64), and logs each request line with the
+# Authorization header it carried. The checkouts are clones of a local bare
+# repository holding master and develop, as in the .sh tests.
+
+$Repo = "ghcr.io/doomcrewinc/blackvaultarmory"
+$OldRef = "${Repo}:2026.11.1-aaaaaaa"
+$MasterMarker = "MASTER-INSTALL-BAT-RUNNING"
+$InstallAnswers = @("", "", "https://vault.example.com", "", "", "2")
+$IsoUtc = "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+$ImageTree = $TreeFiles + @("scripts\image-ref.sh")
+
+$RegistryDir = Join-Path $Sandboxes "registry"
+New-Item -ItemType Directory -Force -Path $RegistryDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $RegistryDir "status"), "200")
+$RegistryJob = Start-Job -ArgumentList $RegistryDir -ScriptBlock {
+  param($Dir)
+  $zero = "0" * 64
+  $index = '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[' +
+    '{"digest":"sha256:' + $zero + '","platform":{"os":"linux","architecture":"amd64"}},' +
+    '{"digest":"sha256:' + $zero + '","platform":{"os":"linux","architecture":"arm64"}}]}'
+  $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+  $listener.Start()
+  [IO.File]::WriteAllText((Join-Path $Dir "port"), [string]$listener.LocalEndpoint.Port)
+  while ($true) {
+    $client = $listener.AcceptTcpClient()
+    try {
+      $stream = $client.GetStream()
+      $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::ASCII, $false, 4096, $true)
+      $first = $reader.ReadLine()
+      $auth = ""
+      while ($true) {
+        $h = $reader.ReadLine()
+        if ($null -eq $h -or $h -eq "") { break }
+        if ($h -like "Authorization:*") { $auth = $h }
+      }
+      $target = if ($first) { ($first -split " ")[1] } else { "" }
+      [IO.File]::AppendAllText((Join-Path $Dir "requests.log"), "$target|$auth`r`n")
+      $status = 200
+      $body = '{"token":"anon-token"}'
+      if (-not $target.StartsWith("/token")) {
+        $status = [int]([IO.File]::ReadAllText((Join-Path $Dir "status")).Trim())
+        $body = if ($status -eq 200) { $index } else { "" }
+      }
+      $bytes = [Text.Encoding]::ASCII.GetBytes($body)
+      $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $status X`r`nContent-Type: application/json`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`n`r`n")
+      $stream.Write($head, 0, $head.Length)
+      $stream.Write($bytes, 0, $bytes.Length)
+      $stream.Flush()
+    } catch {
+    } finally {
+      $client.Close()
+    }
+  }
+}
+$portFile = Join-Path $RegistryDir "port"
+$deadline = (Get-Date).AddSeconds(60)
+while (-not (Test-Path $portFile) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+if (-not (Test-Path $portFile)) {
+  Receive-Job $RegistryJob | Out-Host
+  throw "the registry stand-in did not start"
+}
+$RegistryUrl = "http://127.0.0.1:" + ([IO.File]::ReadAllText($portFile).Trim())
+Write-Host "registry stand-in: $RegistryUrl"
+$ImageEnv = @{ "BV_REGISTRY_URL" = $RegistryUrl; "BV_IMAGE_WAIT_S" = "0"; "BV_IMAGE_WAIT_INTERVAL_S" = "0"; "BV_CURL_TIMEOUT" = "5" }
+
+# Every manifest request from here on is answered with $Status; the request
+# log starts empty.
+function Set-Registry([int]$Status) {
+  [IO.File]::WriteAllText((Join-Path $RegistryDir "status"), [string]$Status)
+  Remove-Item -Force (Join-Path $RegistryDir "requests.log") -ErrorAction SilentlyContinue
+}
+function Get-RegistryRequests {
+  $p = Join-Path $RegistryDir "requests.log"
+  if (-not (Test-Path $p)) { return @() }
+  return @([IO.File]::ReadAllText($p) -split "`r`n" | Where-Object { $_ })
+}
+function Join-Env([hashtable]$Extra) {
+  $all = @{}
+  foreach ($k in $ImageEnv.Keys) { $all[$k] = $ImageEnv[$k] }
+  foreach ($k in $Extra.Keys) { $all[$k] = $Extra[$k] }
+  return $all
+}
+
+# <calver>-<sha7> of a commit, computed here from its UTC commit time (not by
+# the scripts under test).
+function Get-TagOf([string]$Dir, [string]$Rev) {
+  $sha = (& git -C $Dir rev-parse $Rev | Out-String).Trim()
+  $ct = [long]((& git -C $Dir show -s --format=%ct $sha | Out-String).Trim())
+  $d = [DateTimeOffset]::FromUnixTimeSeconds($ct).UtcDateTime
+  return "$($d.Year).$($d.Month).$($d.Day)-$($sha.Substring(0, 7))"
+}
+function Get-Rev([string]$Dir, [string]$Rev) { return (& git -C $Dir rev-parse $Rev | Out-String).Trim() }
+function Get-Branch([string]$Dir) { return (& git -C $Dir rev-parse --abbrev-ref HEAD | Out-String).Trim() }
+function Get-EnvLines([string]$Dir) {
+  $p = Join-Path $Dir ".env"
+  if (-not (Test-Path $p)) { return @() }
+  return @([IO.File]::ReadAllText($p) -split "`r?`n")
+}
+function Get-StubLines([pscustomobject]$Result) { return @($Result.StubLog -split "`r?`n" | Where-Object { $_ }) }
+function Get-Actions([pscustomobject]$Result) {
+  return @(Get-StubLines $Result | Where-Object { $_ -match "^compose (build|pull|up|stop|start|run)" })
+}
+function Get-History([string]$Dir) {
+  $p = Join-Path $Dir "update-history.log"
+  if (Test-Path $p) { return [IO.File]::ReadAllText($p) }
+  return ""
+}
+function Get-PathWithoutGit {
+  $kept = foreach ($e in ($env:PATH -split ";")) {
+    if (-not $e) { continue }
+    $hasGit = $false
+    foreach ($n in @("git.exe", "git.cmd", "git.bat")) {
+      if (Test-Path -LiteralPath (Join-Path $e $n) -ErrorAction SilentlyContinue) { $hasGit = $true }
+    }
+    if (-not $hasGit) { $e }
+  }
+  return ($kept -join ";")
+}
+
+# A bare origin whose master holds this tree (scripts\image-ref.sh included)
+# with a marker in install.bat, so a run of master's install.bat is visible,
+# and whose develop is one commit further with the plain tree. Its HEAD is
+# develop, as on GitHub, so a clone starts on develop. .gitattributes keeps
+# the .bat files CRLF in every checkout, as in the real repository.
+function New-LineClone([string]$Name, [switch]$MasterWithoutImageRef) {
+  $root = Join-Path $Sandboxes $Name
+  $seed = Join-Path $root "seed"
+  $bare = Join-Path $root "origin.git"
+  $work = Join-Path $root "work"
+  New-Item -ItemType Directory -Force -Path $seed | Out-Null
+  & git -C $seed init -q -b master | Out-Null
+  & git -C $seed config user.name ci | Out-Null
+  & git -C $seed config user.email ci@example.com | Out-Null
+  foreach ($f in $ImageTree) { Copy-RepoFile $f $seed }
+  [IO.File]::WriteAllText((Join-Path $seed ".gitattributes"), "*.bat text eol=crlf`n")
+  if ($MasterWithoutImageRef) { Remove-Item -Force (Join-Path $seed "scripts\image-ref.sh") }
+  $latin1 = [Text.Encoding]::GetEncoding(28591)
+  $inst = Join-Path $seed "install.bat"
+  $text = [IO.File]::ReadAllText($inst, $latin1)
+  $anchor = "cd /d `"%~dp0`"`r`n"
+  if (-not $text.Contains($anchor)) { throw "install.bat has no cd /d line for the marker" }
+  [IO.File]::WriteAllText($inst, $text.Replace($anchor, $anchor + "echo $MasterMarker`r`n"), $latin1)
+  & git -C $seed add -A | Out-Null
+  & git -C $seed commit -q -m master | Out-Null
+  & git -C $seed switch -q -c develop | Out-Null
+  foreach ($f in $ImageTree) { Copy-RepoFile $f $seed }
+  [IO.File]::WriteAllText((Join-Path $seed "develop.txt"), "develop 1`n")
+  & git -C $seed add -A | Out-Null
+  & git -C $seed commit -q -m develop | Out-Null
+  & git init -q --bare $bare | Out-Null
+  & git -C $seed push -q $bare master develop 2>&1 | Out-Null
+  & git -C $bare symbolic-ref HEAD refs/heads/develop | Out-Null
+  & git clone -q $bare $work 2>&1 | Out-Null
+  & git -C $work config user.name ci | Out-Null
+  & git -C $work config user.email ci@example.com | Out-Null
+  return [pscustomobject]@{ Seed = $seed; Bare = $bare; Work = $work }
+}
+
+# A new commit on $Branch in origin.
+function Step-Branch([pscustomobject]$Clone, [string]$Branch) {
+  & git -C $Clone.Seed switch -q $Branch | Out-Null
+  [IO.File]::AppendAllText((Join-Path $Clone.Seed "$Branch.txt"), "$Branch $([guid]::NewGuid())`n")
+  & git -C $Clone.Seed add -A | Out-Null
+  & git -C $Clone.Seed commit -q -m "$Branch advanced" | Out-Null
+  & git -C $Clone.Seed push -q $Clone.Bare $Branch 2>&1 | Out-Null
+}
+
+# A configured SQLite install in $Dir: $Extra lines first in its .env, then
+# the usual keys, and a key file (so no key is created).
+function Set-ImageInstall([string]$Dir, [string[]]$Extra = @()) {
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir "data\db") | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir "data\uploads") | Out-Null
+  New-Item -ItemType Directory -Force -Path (Join-Path $Dir "secrets") | Out-Null
+  [IO.File]::WriteAllText((Join-Path $Dir "data\db\vault.db"), "SQLite format 3")
+  [IO.File]::WriteAllText((Join-Path $Dir "secrets\blackvault_encryption_key"), ("ab" * 32) + "`n")
+  $lines = @($Extra) + @("DATA_DIR=$Dir\data", "PORT=3000", "BLACKVAULT_DB_PROVIDER=sqlite",
+    "BLACKVAULT_PUBLIC_URL=https://vault.example.com", "BLACKVAULT_TRUSTED_PROXIES=", "BLACKVAULT_DIRECT_ACCESS_INITIAL=on")
+  [IO.File]::WriteAllText((Join-Path $Dir ".env"), (($lines -join "`r`n") + "`r`n"))
+  return [IO.File]::ReadAllText((Join-Path $Dir ".env"))
+}
+function Get-EnvText([string]$Dir) { return [IO.File]::ReadAllText((Join-Path $Dir ".env")) }
+
+# ------------------------------------------------------------- scenario TAG1
+Write-Scenario ":image_tag (install.bat's own copy, run on cmd.exe) - tag parity with image-ref.sh for the fixture commit"
+# A commit with fixed contents, author, committer and dates has the same sha
+# on every machine. Its committer date is the 6th in +02:00 and the 5th in
+# UTC, so only a UTC reading gives the expected tag. The value is what
+# `bv_image_tag` in scripts/image-ref.sh computes for that commit; the Linux
+# side checks that in scripts/bat-image-mode.test.ts. The run below has TZ
+# set to a zone far from UTC, which git on Windows honours.
+$TagFixtureExpected = "2026.9.5-a1390e8"
+$d = Join-Path $Sandboxes "tag-fixture"
+New-Item -ItemType Directory -Force -Path $d | Out-Null
+& git -C $d init -q | Out-Null
+$fixtureEnv = @{
+  "GIT_AUTHOR_NAME" = "ci"; "GIT_AUTHOR_EMAIL" = "ci@example.com"; "GIT_AUTHOR_DATE" = "2026-09-06T01:30:00+02:00"
+  "GIT_COMMITTER_NAME" = "ci"; "GIT_COMMITTER_EMAIL" = "ci@example.com"
+  "GIT_COMMITTER_DATE" = "2026-09-06T01:30:00+02:00"
+}
+$savedFx = @{}
+foreach ($k in $fixtureEnv.Keys) { $savedFx[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $fixtureEnv[$k]) }
+try {
+  $fixture = (& git -C $d commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m "tag fixture" | Out-String).Trim()
+} finally {
+  foreach ($k in $savedFx.Keys) { [Environment]::SetEnvironmentVariable($k, $savedFx[$k]) }
+}
+$lines = [IO.File]::ReadAllText((Join-Path $RepoRoot "install.bat")) -split "`r`n"
+$at = [Array]::IndexOf($lines, ":image_tag")
+$end = $at
+while ($end + 1 -lt $lines.Count -and $lines[$end + 1].Trim() -ne "") { $end++ }
+$driver = @(
+  "@echo off",
+  "setlocal EnableDelayedExpansion",
+  "cd /d `"%~dp0`"",
+  "set `"BV_REV=%BV_TAG_REV%`"",
+  "call :image_tag BV_REV",
+  "echo RESULT=[!errorlevel!][!IMAGE_TAG!][!IMAGE_REF!]",
+  "exit /b 0",
+  ""
+) + $lines[$at..$end] + @("")
+[IO.File]::WriteAllText((Join-Path $d "tagdrv.bat"), ($driver -join "`r`n"), (New-Object Text.UTF8Encoding $false))
+$r = Invoke-Bat -Dir $d -Script "tagdrv.bat" -EnvVars @{ "BV_TAG_REV" = $fixture; "TZ" = "Pacific/Kiritimati" }
+Assert ($fixture -match "^a1390e8") "premise: the fixture commit has the sha the Linux side computed (got $fixture)"
+Assert ((Get-TagOf $d $fixture) -eq $TagFixtureExpected) "premise: this harness's own UTC reading gives $TagFixtureExpected"
+Assert ($r.Output -match [regex]::Escape("RESULT=[0][$TagFixtureExpected][${Repo}:$TagFixtureExpected]")) "the .bat computes the same tag and ref (got: $($r.Output.Trim()))"
+$r2 = Invoke-Bat -Dir $d -Script "tagdrv.bat" -EnvVars @{ "BV_TAG_REV" = $fixture; "BV_IMAGE_REPO" = "registry.example/x" }
+Assert ($r2.Output -match [regex]::Escape("RESULT=[0][$TagFixtureExpected][registry.example/x:$TagFixtureExpected]")) "BV_IMAGE_REPO replaces the repository"
+$r3 = Invoke-Bat -Dir $d -Script "tagdrv.bat" -EnvVars @{ "BV_TAG_REV" = "0000000000000000000000000000000000000000" }
+Assert ($r3.Output -match [regex]::Escape("RESULT=[1][][]")) "a commit git cannot read gives errorlevel 1 and no tag"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM1
+Write-Scenario "install.bat - fresh git install defaults to image mode on latest"
+$c = New-LineClone "im1"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers) -EnvVars $ImageEnv
+$ref = "${Repo}:$(Get-TagOf $c.Work master)"
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Branch $c.Work) -eq "master") "switched to master"
+Assert (([regex]::Matches($r.Output, $MasterMarker)).Count -eq 1) "the rest of the install ran master's install.bat, once"
+$envl = Get-EnvLines $c.Work
+Assert ($envl -contains "BLACKVAULT_LINE=latest") "BLACKVAULT_LINE=latest"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "BLACKVAULT_SOURCE=image"
+Assert ($envl -contains "BLACKVAULT_IMAGE=$ref") "BLACKVAULT_IMAGE pins master's HEAD ($ref)"
+Assert ($calls -contains "compose pull blackvault") "pulled"
+Assert ($calls -contains "compose up -d --no-build") "started without building"
+Assert (@($calls | Where-Object { $_ -like "compose build*" }).Count -eq 0) "built nothing"
+Assert ([Array]::IndexOf($calls, "compose pull blackvault") -lt [Array]::IndexOf($calls, "compose up -d --no-build")) "pulled before the start"
+Assert ($calls[[Array]::IndexOf($calls, "compose pull blackvault") + 1] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "the pull got the pinned image in its environment"
+Assert ($calls[[Array]::IndexOf($calls, "compose up -d --no-build") + 2] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "so did the start"
+$reqs = Get-RegistryRequests
+Assert (@($reqs | Where-Object { $_ -like "/token*|" }).Count -ge 1) "asked for a token, with no Authorization header"
+Assert (@($reqs | Where-Object { $_ -like "/v2/doomcrewinc/blackvaultarmory/manifests/*|Authorization: Bearer anon-token" }).Count -ge 1) "the manifest request carried the token as a header (curl.exe -K -)"
+Assert ($r.Output -notmatch "anon-token") "the token is never printed"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM2
+Write-Scenario "install.bat - develop answer checks out develop and pins its HEAD"
+$c = New-LineClone "im2"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("develop") + $InstallAnswers) -EnvVars $ImageEnv
+$envl = Get-EnvLines $c.Work
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Branch $c.Work) -eq "develop") "stays on develop"
+Assert ($r.Output -notmatch $MasterMarker) "master's install.bat never ran"
+Assert ($envl -contains "BLACKVAULT_LINE=develop") "BLACKVAULT_LINE=develop"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "BLACKVAULT_SOURCE=image"
+Assert ($envl -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work develop)") "BLACKVAULT_IMAGE pins develop's HEAD"
+Assert ((Get-StubLines $r) -contains "compose up -d --no-build") "started without building"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM3
+Write-Scenario "install.bat - an answer that is not a line is asked again"
+$c = New-LineClone "im3"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("stable", "develop") + $InstallAnswers) -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.Output -match "Please answer latest or develop\.") "asked again"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_LINE=develop") "the second answer was taken"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM4
+Write-Scenario "install.bat - a dirty tree is not switched: stops, nothing written"
+$c = New-LineClone "im4"
+[IO.File]::AppendAllText((Join-Path $c.Work "docker-compose.yml"), "# local edit`n")
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers) -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "local changes") "says the checkout has local changes"
+Assert ($r.Output -match "Nothing was changed\.") "says nothing was changed"
+Assert ((Get-Branch $c.Work) -eq "develop") "still on develop"
+Assert (-not (Test-Path (Join-Path $c.Work ".env"))) "wrote NO .env"
+Assert (-not (Test-Path (Join-Path $c.Work "secrets\blackvault_encryption_key"))) "created no key file"
+Assert (@(Get-StubLines $r | Where-Object { $_ -notlike "compose version*" }).Count -eq 0) "asked Docker nothing but its version"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM5
+Write-Scenario "install.bat - image missing, user declines build: nothing started"
+$c = New-LineClone "im5"
+Set-Registry 404
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers + @("")) -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "is not published yet") "says the image is not published yet"
+Assert ($r.Output -match "Build locally instead\? \[y/N\]") "asked whether to build, default no"
+Assert ($r.Output -match "Stopped\. Nothing was started\.") "Stopped. Nothing was started."
+Assert (@(Get-StubLines $r | Where-Object { $_ -match "^compose (up|build|pull)" }).Count -eq 0) "no pull, build or start"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_SOURCE=image") ".env records image mode"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM6
+Write-Scenario "install.bat - image missing, user accepts build: built locally for this run, image mode kept, no image key"
+$c = New-LineClone "im6"
+Set-Registry 404
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers + @("y")) -EnvVars $ImageEnv
+$envl = Get-EnvLines $c.Work
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "BLACKVAULT_SOURCE=image kept"
+Assert ($envl -contains "BLACKVAULT_LINE=latest") "BLACKVAULT_LINE=latest"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_IMAGE=*" }).Count -eq 0) "no BLACKVAULT_IMAGE line"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_SOURCE=*" }).Count -eq 1) "one BLACKVAULT_SOURCE line"
+Assert ($calls -notcontains "compose pull blackvault") "pulled nothing"
+$iB = [Array]::IndexOf($calls, "compose build")
+$iU = [Array]::IndexOf($calls, "compose up -d --no-build")
+Assert (($iB -ge 0) -and ($iB -lt $iU)) "built, then started without building again"
+Assert ($calls[$iB + 1] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "the build made blackvault:local"
+Assert ($calls[$iU + 2] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "the start ran blackvault:local"
+Assert ($r.Output -match "This build is for this run only") "says the build is for this run only"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM7
+Write-Scenario "install.bat - registry cannot be checked: says so, and asks the same question"
+$c = New-LineClone "im7"
+Set-Registry 500
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers + @("n")) -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "Could not check the registry") "says the registry could not be checked"
+Assert ($r.Output -match "manifest request failed: HTTP 500") "names the HTTP status"
+Assert ($r.Output -notmatch "is not published yet") "does not call it unpublished"
+Assert ($r.Output -match "Nothing was started\.") "nothing was started"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM8
+Write-Scenario "install.bat - a BLACKVAULT_IMAGE set in the console does not reach Compose"
+$c = New-LineClone "im8"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers) -EnvVars (Join-Env @{ "BLACKVAULT_IMAGE" = "evil.example/x:1" })
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.StubLog -notmatch "evil\.example") "Compose never saw the console's value"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario IM9
+Write-Scenario "install.bat - a line whose branch has no image-ref.sh is not switched to: stays, pins the current HEAD, warns"
+$c = New-LineClone "im9" -MasterWithoutImageRef
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers) -EnvVars $ImageEnv
+$envl = Get-EnvLines $c.Work
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Branch $c.Work) -eq "develop") "stays on develop"
+Assert ($r.Output -notmatch $MasterMarker) "master's install.bat never ran"
+Assert ($r.Output -match "WARNING: the latest line is not ready yet") "warns that the line is not ready"
+Assert ($envl -contains "BLACKVAULT_LINE=latest") "the line is written anyway"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "image mode"
+Assert ($envl -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work develop)") "pins develop's HEAD"
+Assert ((Get-StubLines $r) -contains "compose up -d --no-build") "started without building"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM10
+Write-Scenario "install.bat - detached HEAD: no branch switch, pins HEAD, still writes the line"
+$c = New-LineClone "im10"
+$detached = Get-Rev $c.Work "develop~1"
+& git -C $c.Work checkout -q --detach $detached 2>&1 | Out-Null
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("develop") + $InstallAnswers) -EnvVars $ImageEnv
+$envl = Get-EnvLines $c.Work
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Rev $c.Work HEAD) -eq $detached) "HEAD did not move"
+Assert ((Get-Branch $c.Work) -eq "HEAD") "still detached"
+Assert ($r.Output -match "detached") "says the HEAD is detached"
+Assert ($envl -contains "BLACKVAULT_LINE=develop") "the line is written"
+Assert ($envl -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work $detached)") "pins the detached commit"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM11
+Write-Scenario "install.bat - git missing: builds from source"
+# The batch twin of "jq missing" / "curl missing": curl.exe and PowerShell
+# live in System32 with everything else, so their absence cannot be staged
+# here (scripts/bat-image-mode.test.ts checks that both are named). Git can:
+# this PATH has none.
+$c = New-LineClone "im11"
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers $InstallAnswers -EnvVars $ImageEnv -PathOverride (Get-PathWithoutGit)
+$envl = Get-EnvLines $c.Work
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.Output -match "Note: git was not found, so BlackVault will be built from source\.") "says git was not found"
+Assert ($r.Output -notmatch "Which line") "asks no line"
+Assert ($envl -contains "BLACKVAULT_SOURCE=build") "BLACKVAULT_SOURCE=build"
+Assert ((Get-StubLines $r) -contains "compose build") "built from source"
+Assert ((Get-StubLines $r) -notcontains "compose pull blackvault") "pulled nothing"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM12
+Write-Scenario "install.bat - existing .env keeps its mode"
+$c = New-LineClone "im12"
+$before = Set-ImageInstall $c.Work @()
+Remove-Item -Force (Join-Path $c.Work "secrets\blackvault_encryption_key")
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Branch $c.Work) -eq "develop") "still on develop"
+Assert ($r.Output -notmatch "Which line") "asks no line"
+Assert ((Get-StubLines $r) -contains "compose up -d") "started as before"
+Assert (@(Get-StubLines $r | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled nothing"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM13
+Write-Scenario "install.bat over an existing install - image mode: pulls BLACKVAULT_IMAGE and starts it without building"
+$c = New-LineClone "im13"
+$ref = "${Repo}:2026.1.2-abcdef0"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$ref")
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -EnvVars $ImageEnv
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ($r.Output -match [regex]::Escape($ref)) "names the image"
+Assert ($r.Output -notmatch "Which line") "asks no line"
+Assert ($calls -contains "compose pull blackvault") "pulled"
+Assert ($calls -contains "compose up -d --no-build") "started without building"
+Assert ($calls[[Array]::IndexOf($calls, "compose pull blackvault") + 1] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "pulled the image .env names"
+Assert ($calls[[Array]::IndexOf($calls, "compose up -d --no-build") + 2] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "started it"
+Assert (@($calls | Where-Object { $_ -like "compose build*" }).Count -eq 0) "built nothing"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM14
+Write-Scenario "install.bat over an existing install - image mode without BLACKVAULT_IMAGE (the last update built locally): starts that build, no pull"
+$c = New-LineClone "im14"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_SOURCE=image")
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -EnvVars $ImageEnv
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ($calls -contains "compose up -d") "started"
+Assert ($calls[[Array]::IndexOf($calls, "compose up -d") + 2] -eq "ENV BLACKVAULT_IMAGE=[]") "with Compose's default image"
+Assert (@($calls | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled nothing"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM15
+Write-Scenario "install.bat over an existing install - image mode, image missing, user builds: .env loses BLACKVAULT_IMAGE only after the start, keeps image mode"
+$c = New-LineClone "im15"
+Set-ImageInstall $c.Work @("BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=${Repo}:2026.1.2-abcdef0") | Out-Null
+Set-Registry 404
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers @("y") -EnvVars $ImageEnv
+$envl = Get-EnvLines $c.Work
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "image mode kept"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_IMAGE=*" }).Count -eq 0) "BLACKVAULT_IMAGE removed"
+Assert ($calls[[Array]::IndexOf($calls, "compose build") + 1] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "built blackvault:local"
+Assert ($calls[[Array]::IndexOf($calls, "compose up -d --no-build") + 2] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "started it"
+Assert (Test-Path (Join-Path $c.Work ".env.bak")) ".env.bak kept"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM16
+Write-Scenario "install.bat - a new install whose .env cannot be written after the start: says so, still waits for health and prints the summary, exits 1"
+$c = New-LineClone "im16"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers (@("") + $InstallAnswers) -EnvVars (Join-Env @{ "BV_STUB_LOCK_ENV_ON_UP" = "1" })
+$envFile = Join-Path $c.Work ".env"
+if (Test-Path $envFile) { Set-ItemProperty -Path $envFile -Name IsReadOnly -Value $false }
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "ERROR: could not write BLACKVAULT_IMAGE=") "says BLACKVAULT_IMAGE could not be written"
+Assert ($r.Output -match "BlackVault is ready") "still waited for health and printed the summary"
+Assert ($r.Output -match "ERROR: BlackVault was started, but \.env could not be written") "says why it exits 1"
+Assert (@(Get-EnvLines $c.Work | Where-Object { $_ -like "BLACKVAULT_IMAGE=*" }).Count -eq 0) "no BLACKVAULT_IMAGE line"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario IM17
+Write-Scenario "install.bat - ZIP install (no .git) writes build mode"
+$d = New-Sandbox "im17"
+$r = Invoke-Bat -Dir $d -Script "install.bat" -Answers $InstallAnswers -EnvVars $ImageEnv
+$envl = Get-EnvLines $d
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.Output -notmatch "Which line") "asks no line"
+Assert ($envl -contains "BLACKVAULT_SOURCE=build") "BLACKVAULT_SOURCE=build"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_IMAGE=*" -or $_ -like "BLACKVAULT_LINE=*" }).Count -eq 0) "no image or line key"
+Assert ((Get-StubLines $r) -contains "compose build") "built"
+Assert ((Get-StubLines $r) -contains "compose up -d") "started"
+Assert (@(Get-StubLines $r | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled nothing"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM1
+Write-Scenario "update.bat - build mode unchanged: builds with --pull, starts with up -d, .env byte-identical, history records build@sha"
+$c = New-LineClone "um1"
+$before = Set-ImageInstall $c.Work @()
+$from = (Get-Rev $c.Work HEAD).Substring(0, 7)
+Step-Branch $c "develop"
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+$to = (Get-Rev $c.Work HEAD).Substring(0, 7)
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Branch $c.Work) -eq "develop") "still on develop"
+Assert ($to -ne $from) "the pull moved HEAD"
+Assert ($calls -contains "compose build --pull") "built with --pull"
+Assert ($calls -contains "compose up -d") "started with up -d"
+Assert ($calls -notcontains "compose up -d --no-build") "not --no-build"
+Assert (@($calls | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled no image"
+Assert ((Get-History $c.Work) -match "^$IsoUtc build@$from -> build@$to build\r\n$") "history: build@$from -> build@$to build (got '$(Get-History $c.Work)')"
+Assert ($r.Output -match [regex]::Escape("build@$from -> build@$to")) "the summary names from and to"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM2
+Write-Scenario "update.bat - an unknown option stops: nothing rebuilt or restarted"
+# update.sh refuses before anything; update.bat reads its arguments after
+# the `git pull` line (the bytes above it cannot change), so the pull has
+# happened by then.
+$c = New-LineClone "um2"
+$before = Set-ImageInstall $c.Work @()
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv -BatArgs "--use-image"
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "--use-image") "names the option"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM3
+Write-Scenario "update.bat - image mode pins the pulled HEAD: BLACKVAULT_IMAGE rewritten, pulled, started without building"
+$c = New-LineClone "um3"
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Step-Branch $c "develop"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+$ref = "${Repo}:$(Get-TagOf $c.Work HEAD)"
+$envl = Get-EnvLines $c.Work
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Rev $c.Work HEAD) -eq (Get-Rev $c.Bare develop)) "pulled develop"
+Assert ($envl -contains "BLACKVAULT_IMAGE=$ref") "BLACKVAULT_IMAGE pins the pulled HEAD"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_IMAGE=*" }).Count -eq 1) "one BLACKVAULT_IMAGE line"
+Assert ($calls -contains "compose pull blackvault") "pulled the image"
+Assert ($calls -contains "compose up -d --no-build") "started without building"
+Assert (@($calls | Where-Object { $_ -like "compose build*" }).Count -eq 0) "built nothing"
+$iP = [Array]::IndexOf($calls, "compose pull blackvault")
+$iS = [Array]::IndexOf($calls, "compose stop blackvault")
+$iU = [Array]::IndexOf($calls, "compose up -d --no-build")
+Assert (($iP -ge 0) -and ($iP -lt $iS) -and ($iS -lt $iU)) "pulled before the snapshot stopped the app; started after it"
+Assert ($calls[$iP + 1] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "the pull got the new image"
+Assert ($calls[$iU + 2] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "the start got it"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM4
+Write-Scenario "update.bat - history line records from and to"
+$c = New-LineClone "um4"
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Step-Branch $c "develop"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+$to = Get-TagOf $c.Work HEAD
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-History $c.Work) -match "^$IsoUtc 2026\.11\.1-aaaaaaa -> $([regex]::Escape($to)) image\r\n$") "history: 2026.11.1-aaaaaaa -> $to image (got '$(Get-History $c.Work)')"
+Assert ($r.Output -match [regex]::Escape("2026.11.1-aaaaaaa -> $to")) "the summary names from and to"
+Step-Branch $c "develop"
+$r2 = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+$h = @((Get-History $c.Work) -split "`r`n" | Where-Object { $_ })
+Assert ($r2.ExitCode -eq 0) "the second update exits 0 (got $($r2.ExitCode))"
+Assert ($h.Count -eq 2) "a second update appends a line"
+Assert ($h[-1] -match "^$IsoUtc $([regex]::Escape($to)) -> $([regex]::Escape((Get-TagOf $c.Work HEAD))) image$") "from is the image that ran before"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM5
+Write-Scenario "update.bat - develop->latest refused while master lacks HEAD: branch, .env and container untouched"
+$c = New-LineClone "um5"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_LINE=latest", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef")
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "next promotion") "says to wait for the next promotion"
+Assert ((Get-Branch $c.Work) -eq "develop") "still on develop"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert ((Get-History $c.Work) -eq "") "no history line"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM6
+Write-Scenario "update.bat - develop->latest allowed once master contains HEAD"
+$c = New-LineClone "um6"
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=latest", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+& git -C $c.Seed switch -q master | Out-Null
+& git -C $c.Seed merge -q --ff-only develop | Out-Null
+& git -C $c.Seed push -q $c.Bare master 2>&1 | Out-Null
+Step-Branch $c "master"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Branch $c.Work) -eq "master") "switched to master"
+Assert ((Get-Rev $c.Work HEAD) -eq (Get-Rev $c.Bare master)) "at origin's master"
+Assert ($r.Output -match "Running the updated update\.bat\.") "the update started over from the switched-in update.bat"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work HEAD)") "pins master's HEAD"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM7
+Write-Scenario "update.bat - latest->develop allowed: switches, restarts from the switched-in update.bat, pins develop's HEAD"
+$c = New-LineClone "um7"
+& git -C $c.Work switch -q master 2>&1 | Out-Null
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Step-Branch $c "develop"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Branch $c.Work) -eq "develop") "switched to develop"
+Assert ((Get-Rev $c.Work HEAD) -eq (Get-Rev $c.Bare develop)) "at origin's develop"
+Assert ($r.Output -match "Running the updated update\.bat\.") "the update started over from the switched-in update.bat"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work HEAD)") "pins develop's HEAD"
+Assert (@(Get-StubLines $r | Where-Object { $_ -eq "compose up -d --no-build" }).Count -eq 1) "started once"
+Assert (([regex]::Matches($r.Output, "Pulling latest updates from GitHub")).Count -eq 1) "pulled once: the run started over does not pull again"
+Assert ($r.Output -notmatch "is not recognized as an internal or external command") "no stray command fragment was executed"
+Assert ($r.Output -notmatch "The syntax of the command is incorrect") "no syntax error"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM8
+Write-Scenario "update.bat - a line whose branch has no image-ref.sh is not switched to: stays, warns, updates the current branch"
+$c = New-LineClone "um8" -MasterWithoutImageRef
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=latest", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Step-Branch $c "develop"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.Output -match "WARNING: the latest line is not ready yet") "warns"
+Assert ($r.Output -notmatch "next promotion") "no promotion refusal"
+Assert ((Get-Branch $c.Work) -eq "develop") "still on develop"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work HEAD)") "pins the pulled develop HEAD"
+Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario UM9
+Write-Scenario "update.bat - a switch with local changes stops: nothing changed"
+$c = New-LineClone "um9"
+& git -C $c.Work switch -q master 2>&1 | Out-Null
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef")
+[IO.File]::AppendAllText((Join-Path $c.Work "docker-compose.yml"), "# local edit`n")
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "local changes") "says the checkout has local changes"
+Assert ((Get-Branch $c.Work) -eq "master") "still on master"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM10
+Write-Scenario "update.bat - detached HEAD: not pulled, no branch switch, pins HEAD"
+$c = New-LineClone "um10"
+$detached = Get-Rev $c.Work "origin/master"
+& git -C $c.Work checkout -q --detach $detached 2>&1 | Out-Null
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-Rev $c.Work HEAD) -eq $detached) "HEAD did not move"
+Assert ($r.Output -match "detached HEAD; it is not pulled") "says it is not pulled"
+Assert ($r.Output -notmatch "Pulling latest updates") "no pull"
+Assert ($r.Output -notmatch "git pull failed") "the frozen git pull line never ran"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work $detached)") "pins the detached commit"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM11
+Write-Scenario "update.bat - an unknown BLACKVAULT_LINE stops before the pull: nothing changed"
+$c = New-LineClone "um11"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_LINE=stable", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef")
+$head = Get-Rev $c.Work HEAD
+Step-Branch $c "develop"
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match 'unknown line "stable"') "names the line"
+Assert ((Get-Rev $c.Work HEAD) -eq $head) "not pulled"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM12
+Write-Scenario "update.bat - missing image, user stops: nothing changed (no snapshot, no up, .env byte-identical)"
+$c = New-LineClone "um12"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef")
+Step-Branch $c "develop"
+Set-Registry 404
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -Answers @("n") -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "is not published yet") "says the image is not published yet"
+Assert ($r.Output -match "Nothing was started\.") "Nothing was started."
+Assert ($r.Output -match "\.env is as it was\.") ".env is as it was."
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (-not (Test-Path (Join-Path $c.Work "backups"))) "no snapshot"
+Assert ((Get-History $c.Work) -eq "") "no history line"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM13
+Write-Scenario "update.bat - missing image, user builds: builds for this update only, keeps image mode, records build-fallback"
+$c = New-LineClone "um13"
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Step-Branch $c "develop"
+Set-Registry 404
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -Answers @("y") -EnvVars $ImageEnv
+$envl = Get-EnvLines $c.Work
+$calls = Get-StubLines $r
+$sha7 = (Get-Rev $c.Work HEAD).Substring(0, 7)
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "image mode kept"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_SOURCE=*" }).Count -eq 1) "one BLACKVAULT_SOURCE line"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_IMAGE=*" }).Count -eq 0) "BLACKVAULT_IMAGE removed"
+$iB = [Array]::IndexOf($calls, "compose build")
+$iS = [Array]::IndexOf($calls, "compose stop blackvault")
+$iU = [Array]::IndexOf($calls, "compose up -d --no-build")
+Assert (($iB -ge 0) -and ($iB -lt $iS)) "built before the snapshot stopped the app"
+Assert ($calls[$iB + 1] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "built blackvault:local"
+Assert (($iU -ge 0) -and ($calls[$iU + 2] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]")) "started it without building again"
+Assert ((Get-History $c.Work) -match "^$IsoUtc 2026\.11\.1-aaaaaaa -> build@$sha7 build-fallback\r\n$") "history: build-fallback (got '$(Get-History $c.Work)')"
+Step-Branch $c "develop"
+Set-Registry 200
+$r2 = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r2.ExitCode -eq 0) "the next update exits 0 (got $($r2.ExitCode))"
+Assert ((Get-StubLines $r2) -contains "compose pull blackvault") "the next update pulls again"
+Assert ((Get-EnvLines $c.Work) -contains "BLACKVAULT_IMAGE=${Repo}:$(Get-TagOf $c.Work HEAD)") "and pins the image again"
+$h = @((Get-History $c.Work) -split "`r`n" | Where-Object { $_ })
+Assert (($h.Count -eq 2) -and ($h[1] -match " build@$sha7 -> .* image$")) "its history line starts from the local build"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM14
+Write-Scenario "update.bat - a BLACKVAULT_IMAGE set in the console does not reach Compose"
+$c = New-LineClone "um14"
+Set-ImageInstall $c.Work @("BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef") | Out-Null
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars (Join-Env @{ "BLACKVAULT_IMAGE" = "evil.example/x:1" })
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.StubLog -notmatch "evil\.example") "Compose never saw the console's value"
+Assert ($r.StubLog -match [regex]::Escape("ENV BLACKVAULT_IMAGE=[${Repo}:$(Get-TagOf $c.Work HEAD)]")) "the start got the pinned image"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM15
+Write-Scenario "update.bat - an unreadable BLACKVAULT_IMAGE stops before the pull: nothing changed"
+$c = New-LineClone "um15"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=`$HOME/x")
+Step-Branch $c "develop"
+$head = Get-Rev $c.Work HEAD
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "BLACKVAULT_IMAGE line this script does not read") "names the line"
+Assert ((Get-Rev $c.Work HEAD) -eq $head) "not pulled"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM16
+Write-Scenario "update.bat - image mode, .env cannot be written after the start: says so, still waits for health, prints the summary, writes history, exits 1"
+$c = New-LineClone "um16"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$OldRef")
+Step-Branch $c "develop"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars (Join-Env @{ "BV_STUB_LOCK_ENV_ON_UP" = "1" })
+Set-ItemProperty -Path (Join-Path $c.Work ".env") -Name IsReadOnly -Value $false
+$tag = Get-TagOf $c.Work HEAD
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match [regex]::Escape("ERROR: could not write BLACKVAULT_IMAGE=${Repo}:$tag to .env")) "says what .env should hold"
+Assert ($r.Output -match "Update complete\.") "still printed the summary"
+Assert (@(Get-StubLines $r | Where-Object { $_ -like "compose ps*" }).Count -gt 0) "still waited for health"
+Assert ((Get-History $c.Work) -match [regex]::Escape("2026.11.1-aaaaaaa -> $tag image")) "still wrote history"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM17
+Write-Scenario "update.bat - --use-images on a git install switches to image mode"
+$c = New-LineClone "um17"
+Set-ImageInstall $c.Work @() | Out-Null
+$from = (Get-Rev $c.Work HEAD).Substring(0, 7)
+Step-Branch $c "develop"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv -BatArgs "--use-images"
+$envl = Get-EnvLines $c.Work
+$calls = Get-StubLines $r
+$tag = Get-TagOf $c.Work HEAD
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "BLACKVAULT_SOURCE=image"
+Assert ($envl -contains "BLACKVAULT_IMAGE=${Repo}:$tag") "pins HEAD"
+Assert (@($envl | Where-Object { $_ -like "BLACKVAULT_LINE=*" }).Count -eq 0) "no line was chosen for it"
+Assert ($calls -contains "compose pull blackvault") "pulled"
+Assert ($calls -contains "compose up -d --no-build") "started without building"
+Assert (@($calls | Where-Object { $_ -like "compose build*" }).Count -eq 0) "built nothing"
+Assert ((Get-History $c.Work) -match "^$IsoUtc build@$from -> $([regex]::Escape($tag)) image\r\n$") "history: build@$from -> $tag image (got '$(Get-History $c.Work)')"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM18
+Write-Scenario "update.bat - --use-images on a ZIP install refuses: exit 1, names git clone, nothing changed"
+$d = New-Sandbox "um18"
+$before = Set-ImageInstall $d @()
+$r = Invoke-Bat -Dir $d -Script "update.bat" -EnvVars $ImageEnv -BatArgs "--use-images"
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "git clone") "names git clone"
+Assert ((Get-EnvText $d) -eq $before) ".env byte-identical"
+Assert (@(Get-StubLines $r | Where-Object { $_ -notlike "compose version*" }).Count -eq 0) "asked Docker nothing but its version"
+Show-EvidenceIfFailed $r
+
+Stop-Job $RegistryJob -ErrorAction SilentlyContinue
+Remove-Job $RegistryJob -Force -ErrorAction SilentlyContinue
+
 # --------------------------------------------------------------------- report
 Write-Host "`n================ summary ================"
 Write-Host "$($script:Checks) checks, $($script:Failures.Count) failed"
@@ -4049,5 +4866,5 @@ if ($script:Failures.Count -gt 0) {
   foreach ($f in $script:Failures) { Write-Host "  FAILED: $f" -ForegroundColor Red }
   exit 1
 }
-Write-Host "install.bat, update.bat, rotate-key.bat, backup.bat, restore.bat, reencrypt-files.bat and scripts\db-snapshot.bat verified on Windows (Docker stubbed)." -ForegroundColor Green
+Write-Host "install.bat, update.bat (image mode included), rotate-key.bat, backup.bat, restore.bat, reencrypt-files.bat and scripts\db-snapshot.bat verified on Windows (Docker stubbed, registry stood in for)." -ForegroundColor Green
 exit 0

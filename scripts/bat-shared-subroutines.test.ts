@@ -42,6 +42,19 @@ const SUBROUTINES = [
   "env_value",
   "provider_from_env",
   "check_postgres_env",
+  // .env writes (mirror scripts/public-url-prompts.sh).
+  "set_env_value",
+  "remove_env_value",
+  // Published images (mirror scripts/image-ref.sh).
+  "line_branch",
+  "branch_rev",
+  "branch_ready",
+  "image_tag",
+  "image_published",
+  "monotonic_seconds",
+  "wait_for_image",
+  "pull_or_build",
+  "record_image",
 ] as const;
 
 const TERMINATOR = /^(exit \/b \d+|goto :eof|goto :[A-Za-z_]+_again)$/i;
@@ -165,7 +178,8 @@ describe("update.bat and rotate-key.bat share the restore-marker lookup byte for
 /**
  * A container that is unhealthy, keeps restarting, has exited or is not there
  * ends install.bat and update.bat with exit code 1; one still starting when
- * the wait ran out, like a healthy one, with 0.
+ * the wait ran out, like a healthy one, with 0. So does a .env that could not
+ * be written after the start (image mode).
  */
 describe("exit code 1 for a start that failed (unhealthy, restarting, exited, missing), 0 otherwise", () => {
   it.each([
@@ -174,15 +188,18 @@ describe("exit code 1 for a start that failed (unhealthy, restarting, exited, mi
   ] as const)("%s.bat", (fileName, lastStep) => {
     const lines = linesOf(FILES[fileName]).map(bare).filter((l) => !l.startsWith("::"));
     const at = lines.indexOf(lastStep);
-    expect(lines.slice(at, at + 7)).toEqual([
+    expect(lines.slice(at, at + 8)).toEqual([
       lastStep,
       "pause",
       'if "!HEALTH!"=="unhealthy" exit /b 1',
       'if "!HEALTH!"=="restarting" exit /b 1',
       'if "!HEALTH!"=="exited" exit /b 1',
       'if "!HEALTH!"=="missing" exit /b 1',
+      "if defined ENV_WRITE_FAILED exit /b 1",
       "exit /b 0",
     ]);
+    // The reason is printed before the pause, so it is on the screen.
+    expect(lines[at - 1]).toMatch(/^if defined ENV_WRITE_FAILED echo ERROR: BlackVault was (started|updated), but \.env could not be written \(see above\)\.$/);
   });
 });
 
