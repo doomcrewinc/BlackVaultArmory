@@ -37,11 +37,14 @@ fail() { echo "::error::$*"; exit 1; }
 as_user() { sudo -u "$TEST_USER" -H bash -c "cd '$OLD' && $*"; }
 # has TEXT PATTERN: grep -q on a here-string (see encryption-key-linux.sh).
 has() { grep -q -- "$2" <<<"$1"; }
+# redact: setup tokens masked on stdin.
+# shellcheck source=scripts/ci/log-redact.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/log-redact.sh"
 
 dump_logs() {
   trap - ERR EXIT
   echo "::group::container logs (on failure)"
-  as_user "docker compose logs --no-color --tail 200" || true
+  as_user "docker compose logs --no-color --tail 200" 2>&1 | redact || true
   echo "::endgroup::"
 }
 trap 'dump_logs' ERR
@@ -78,7 +81,7 @@ assert_build_mode() {
 }
 
 # The one-time setup-token banner is a secret: keep it out of the CI log.
-show_output() { grep -vi 'setup token' <<<"$1" || true; }
+show_output() { grep -vi 'setup token' <<<"$1" | redact || true; }
 
 step "the OLD install: 663523c, built from source"
 git cat-file -e "$OLD_SHA^{commit}" || fail "$OLD_SHA is not in this checkout (the job needs fetch-depth: 0)"

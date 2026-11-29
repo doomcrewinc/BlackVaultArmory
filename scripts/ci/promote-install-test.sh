@@ -74,8 +74,9 @@ as_user_in() {
   sudo -u "$TEST_USER" -H bash -c "cd '$dir' && $*"
 }
 as_user() { as_user_in "$APP" "$@"; }
-# Setup tokens are XXXX-XXXX-XXXX-XXXX (scripts/setup-token.sh).
-redact() { sed -E 's/[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/<setup token>/g'; }
+# redact: setup tokens masked on stdin.
+# shellcheck source=scripts/ci/log-redact.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/log-redact.sh"
 # The value of a non-secret .env key (the file is the test user's, mode 600).
 env_line() { sudo sed -n "s/^$1=//p" "$APP/.env" | tail -n 1; }
 
