@@ -109,5 +109,7 @@ runs the one test that needs a built app; `npm test` skips it.
   `Encryption key on Linux Docker`, `Docker image builds`. From outside it (their own GitHub
   apps): `SonarCloud Code Analysis`, `code/snyk` and `security/snyk`.
 - There are no release tags and no release branches. The version is CalVer plus a short sha
-  (`2026.9.26-81f8b3a`), derived from the commit; merging to `develop` or `master` publishes an
-  image. See "Versioning" and "Publishing" in `CONTRIBUTING.md`.
+  (`2026.9.26-81f8b3a`), derived from the commit. A merge to `develop` publishes `:develop` and
+  `:<calver>-<sha7>`; nothing else publishes. `:latest` moves only when the Promote workflow
+  fast-forwards `master` and re-tags an image it has tested. See "Versioning" and "Publishing"
+  in `CONTRIBUTING.md`.
