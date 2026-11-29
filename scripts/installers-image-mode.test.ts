@@ -113,7 +113,9 @@ function pathWithout(omit: string) {
   fs.mkdirSync(dir);
   for (const d of ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
     for (const name of fs.readdirSync(d)) {
-      if (name === omit || fs.existsSync(path.join(dir, name))) continue;
+      // lstat, not existsSync: a dangling system link (seen on Ubuntu
+      // runners, where /bin is /usr/bin) reads as absent to existsSync.
+      if (name === omit || fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })) continue;
       fs.symlinkSync(path.join(d, name), path.join(dir, name));
     }
   }
