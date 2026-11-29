@@ -485,9 +485,13 @@ fi
 # The first start of a new version can change the stored data (this release
 # encrypts serial numbers and NFA records). On SQLite the snapshot stops the
 # app; if it fails, the old container is started again and the update stops.
+# The uploads copy runs in a one-off container of the image about to start
+# (pulled or just built), named through the environment like `up`: .env may
+# name no image yet, and blackvault:local may not exist (an image-mode
+# update, or an install built before the local build had that name).
 echo ""
 echo "Snapshotting the database..."
-if ! ./scripts/db-snapshot.sh; then
+if ! BLACKVAULT_IMAGE="$UP_IMAGE" ./scripts/db-snapshot.sh; then
   echo ""
   echo "ERROR: the database snapshot failed, so the update stopped here. See above."
   echo "       The new version was NOT started."

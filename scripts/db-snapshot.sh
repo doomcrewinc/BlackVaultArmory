@@ -170,8 +170,9 @@ if [ ! -d "$UPLOADS_SRC" ]; then
   echo "No uploads folder at $UPLOADS_SRC yet; skipping the uploads snapshot."
   exit 0
 fi
-# Never build or pull here: update.sh has just built the image, and
-# rotate-key.sh runs with the existing app's image. A missing image is an error.
+# Never build or pull here: update.sh has just built or pulled the image and
+# names it in BLACKVAULT_IMAGE, and rotate-key.sh runs with the existing app's
+# image. A missing image is an error.
 APP_IMAGE=$($COMPOSE config --images blackvault 2>/dev/null | head -n 1) || true
 [ -n "$APP_IMAGE" ] || fail "could not work out the BlackVault image name from docker-compose.yml."
 docker image inspect "$APP_IMAGE" >/dev/null 2>&1 ||
