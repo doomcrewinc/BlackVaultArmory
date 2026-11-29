@@ -262,11 +262,15 @@ echo ""
 # skipped on that second run (BLACKVAULT_UPDATE_REEXEC=1); everything before
 # this point is safe to run twice. The commit that was checked out before the
 # pull travels to the second run in BV_UPDATE_FROM_SHA, for the "from" of the
-# history line; an older update.sh does not pass it.
+# history line. An older update.sh does not pass it; its pull left that
+# commit in ORIG_HEAD instead.
 # A detached HEAD (a commit checked out on purpose) is not pulled.
 FROM_SHA=""
 if [ -n "${BLACKVAULT_UPDATE_REEXEC:-}" ]; then
   FROM_SHA="${BV_UPDATE_FROM_SHA:-}"
+  if [ -z "$FROM_SHA" ] && git rev-parse --git-dir > /dev/null 2>&1; then
+    FROM_SHA=$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null || true)
+  fi
 elif git rev-parse --git-dir > /dev/null 2>&1; then
   FROM_SHA=$(git rev-parse HEAD 2>/dev/null || true)
 fi
@@ -510,11 +514,17 @@ env "${UP_ENV[@]}" $COMPOSE "${UP_ARGS[@]}"
 
 # Image mode: the new image runs, so .env now names it (or, after a local
 # build, names none: Compose's default is that build). --use-images also
-# records the mode here.
+# records the mode here. A failed write is reported and the update goes on
+# (health wait, summary, history); the script then exits 1 at the end.
+ENV_WRITE_FAILED=""
 if [ "$SOURCE" = "image" ]; then
-  bv_record_image "$IMAGE_REF"
-  if [ "$OLD_SOURCE" != "image" ]; then
-    set_env_value .env BLACKVAULT_SOURCE image
+  if ! bv_record_image "$IMAGE_REF"; then
+    ENV_WRITE_FAILED=1
+    bv_record_image_failed "$IMAGE_REF"
+  fi
+  if [ "$OLD_SOURCE" != "image" ] && ! set_env_value .env BLACKVAULT_SOURCE image; then
+    ENV_WRITE_FAILED=1
+    echo "ERROR: could not write BLACKVAULT_SOURCE=image to .env. Set it by hand."
   fi
 fi
 
@@ -570,7 +580,12 @@ show_setup_token "$(env_value BLACKVAULT_PUBLIC_URL)"
 # A container that is unhealthy, keeps restarting, has exited or is not there
 # is a failed update for whoever started this script (cron, another script).
 # One that is still starting when the wait ran out is not: a slow first start
-# can still come up.
+# can still come up. A .env that could not be written after the start (see
+# above) fails the update too.
 if start_failed; then
+  exit 1
+fi
+if [ -n "$ENV_WRITE_FAILED" ]; then
+  echo "ERROR: BlackVault was updated, but .env could not be written (see above)."
   exit 1
 fi

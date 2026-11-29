@@ -106,7 +106,10 @@ if [ -f ".env" ]; then
       bv_pull_or_build "$EXISTING_IMAGE" || exit 1
       echo "Starting with existing configuration..."
       BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build
-      bv_record_image "$EXISTING_IMAGE"
+      if ! bv_record_image "$EXISTING_IMAGE"; then
+        bv_record_image_failed "$EXISTING_IMAGE"
+        exit 1
+      fi
       exit 0
     fi
     echo "Starting with existing configuration..."
@@ -395,7 +398,12 @@ if [ "$SOURCE" = "image" ]; then
   echo ""
   echo "Starting BlackVault..."
   BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build
-  bv_record_image "$IMAGE_REF"
+  # A failed write is reported; the install goes on to the health wait and
+  # the summary, then exits 1 at the end.
+  if ! bv_record_image "$IMAGE_REF"; then
+    ENV_WRITE_FAILED=1
+    bv_record_image_failed "$IMAGE_REF"
+  fi
 else
   echo "Building BlackVault image (this may take a few minutes)..."
   $COMPOSE build
@@ -448,7 +456,12 @@ show_setup_token "$PUBLIC_URL"
 # A container that is unhealthy, keeps restarting, has exited or is not there
 # is a failed install for whoever started this script (another script, a
 # provisioning tool). One that is still starting when the wait ran out is not:
-# a slow first start can still come up.
+# a slow first start can still come up. A .env that could not be written
+# after the start (see above) fails the install too.
 if start_failed; then
+  exit 1
+fi
+if [ -n "${ENV_WRITE_FAILED:-}" ]; then
+  echo "ERROR: BlackVault was started, but .env could not be written (see above)."
   exit 1
 fi

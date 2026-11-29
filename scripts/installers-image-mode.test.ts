@@ -465,6 +465,19 @@ describe("install.sh over an existing install", () => {
     expect(c).toContain("ENV-IMAGE=[blackvault:local]");
   });
 
+  it("a new install whose .env cannot be written after the start: says so, still waits for health and prints the summary, exits 1", async () => {
+    const work = cloneWithLines();
+    fs.writeFileSync(path.join(bin, "docker"), fs.readFileSync(path.join(bin, "docker"), "utf8").replace(
+      "exit 0\n", 'case "$*" in "compose up"*) chmod 444 .env ;; esac\nexit 0\n'));
+    const url = await registry(200);
+    const r = await run(work, "\n" + INSTALL_ANSWERS, { BV_REGISTRY_URL: url });
+    fs.chmodSync(path.join(work, ".env"), 0o644);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("ERROR: could not write BLACKVAULT_IMAGE=");
+    expect(r.out).toContain("BlackVault is ready!");
+    expect(envLines(work).filter((l) => l.startsWith("BLACKVAULT_IMAGE="))).toEqual([]);
+  });
+
   it("a new install's BLACKVAULT_IMAGE is written only once the image started", async () => {
     const work = cloneWithLines();
     fs.writeFileSync(path.join(bin, "docker"), fs.readFileSync(path.join(bin, "docker"), "utf8").replace(

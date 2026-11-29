@@ -9,24 +9,45 @@ valid_public_url() {
   [[ "$1" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]]
 }
 
-# remove_env_value FILE KEY — drop every KEY= line, keep FILE.bak.
-# grep -v, not sed: the key is matched literally at the start of the line.
-remove_env_value() {
-  local file="$1" key="$2" tmp
-  tmp="$(mktemp "${file}.XXXXXX")"
-  cp "$file" "${file}.bak"
-  grep -v "^${key}=" "$file" > "$tmp" || true
-  cat "$tmp" > "$file"
+# env_file_without_key FILE KEY — copies FILE to FILE.bak, writes FILE
+# without its KEY= lines to a new temp file next to it and prints that
+# file's path. grep -v, not sed: the key is matched literally at the start
+# of the line. Returns 1, leaving no temp file, when any step fails.
+env_file_without_key() {
+  local file="$1" key="$2" tmp rc=0
+  tmp="$(mktemp "${file}.XXXXXX")" || return 1
+  cp "$file" "${file}.bak" || { rm -f "$tmp"; return 1; }
+  grep -v "^${key}=" "$file" > "$tmp" || rc=$?
+  # grep exits 1 when it printed nothing (every line was KEY=): not an error.
+  if [ "$rc" -gt 1 ]; then rm -f "$tmp"; return 1; fi
+  echo "$tmp"
+}
+
+# env_file_replace FILE TMP — FILE gets TMP's content in one write (keeping
+# FILE's inode and mode), then TMP is removed. Returns 1 when the write failed.
+env_file_replace() {
+  local file="$1" tmp="$2" rc=0
+  cat "$tmp" > "$file" || rc=1
   rm -f "$tmp"
+  return "$rc"
+}
+
+# remove_env_value FILE KEY — drop every KEY= line, keep FILE.bak.
+remove_env_value() {
+  local tmp
+  tmp="$(env_file_without_key "$1" "$2")" || return 1
+  env_file_replace "$1" "$tmp"
 }
 
 # set_env_value FILE KEY VALUE — replace or append KEY=VALUE, keep FILE.bak
-# (the file as it was before this call). The value is written with printf,
-# never interpreted, so & | / are safe.
+# (the file as it was before this call). The new file is finished in the
+# temp file before FILE is written. The value is written with printf, never
+# interpreted, so & | / are safe.
 set_env_value() {
-  local file="$1" key="$2" value="$3"
-  remove_env_value "$file" "$key" || return 1
-  printf '%s=%s\n' "$key" "$value" >> "$file"
+  local file="$1" key="$2" value="$3" tmp
+  tmp="$(env_file_without_key "$file" "$key")" || return 1
+  printf '%s=%s\n' "$key" "$value" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  env_file_replace "$file" "$tmp"
 }
 
 prompt_yes_no() {

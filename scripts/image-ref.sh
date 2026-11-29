@@ -293,3 +293,13 @@ bv_record_image() {
     set_env_value .env BLACKVAULT_IMAGE "$1"
   fi
 }
+
+# bv_record_image_failed <ref> — the ERROR line for a bv_record_image that
+# returned non-zero: what .env should have said, so it can be fixed by hand.
+bv_record_image_failed() {
+  if [ -n "${BV_BUILT:-}" ]; then
+    echo "ERROR: could not remove BLACKVAULT_IMAGE from .env. Remove that line by hand."
+  else
+    echo "ERROR: could not write BLACKVAULT_IMAGE=$1 to .env. Set it by hand."
+  fi
+}

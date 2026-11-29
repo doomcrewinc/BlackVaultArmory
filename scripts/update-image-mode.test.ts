@@ -119,7 +119,7 @@ function writeStub() {
     `#!/bin/bash
 echo "$*" >> "${calls}"
 case "$*" in
-  "compose up"*) echo "ENV-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
+  "compose up"*) echo "ENV-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}"; [ -z "\${BV_STUB_LOCK_ENV_ON_UP:-}" ] || chmod 444 .env ;;
   "compose pull"*) echo "PULL-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
   "compose build"*) echo "BUILD-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
 esac
@@ -263,6 +263,26 @@ describe("update.sh in build mode", () => {
     expect(r.code, r.out).toBe(0);
     expect(branchOf(work)).toBe("master");
     expect(envLines(work)).toContain(`BLACKVAULT_IMAGE=${REPO}:${tagOf(work, "master")}`);
+  });
+
+  it("entered as the re-run of an OLD update.sh (REEXEC set, no BV_UPDATE_FROM_SHA): build flow unchanged, from = ORIG_HEAD", async () => {
+    const work = cloneWithLines();
+    const env = install(work, []);
+    const before = git(work, "rev-parse", "HEAD").slice(0, 7);
+    advance("develop");
+    // What the old script did before it exec'd this one: its own pull.
+    git(work, "pull", "-q");
+    const after = git(work, "rev-parse", "HEAD").slice(0, 7);
+    expect(after).not.toBe(before);
+    const r = await run(work, "", { BLACKVAULT_UPDATE_REEXEC: "1" });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("Running the updated update.sh.");
+    expect(envFile(work)).toBe(env);
+    const c = callLines(r.calls);
+    expect(c).toContain("compose build --pull");
+    expect(c).toContain("compose up -d");
+    expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
+    expect(history(work)).toMatch(new RegExp(`^${ISO} build@${before} -> build@${after} build\n$`));
   });
 
   it("an unknown option stops before anything is done", async () => {
@@ -543,6 +563,37 @@ describe("update.sh in image mode", () => {
     expect(git(work, "rev-parse", "HEAD")).toBe(head);
     expect(envFile(work)).toBe(env);
     expect(actions(r.calls)).toEqual([]);
+  });
+});
+
+describe("update.sh: .env cannot be written after the start", () => {
+  it("image mode: says so, still waits for health, prints the summary, writes history, exits 1", async () => {
+    const work = cloneWithLines();
+    const env = install(work, ["BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${OLD_REF}`]);
+    advance("develop");
+    const url = await registry(200);
+    const r = await run(work, "", { BV_REGISTRY_URL: url, BV_STUB_LOCK_ENV_ON_UP: "1" });
+    fs.chmodSync(path.join(work, ".env"), 0o644);
+    expect(r.code, r.out).toBe(1);
+    const ref = `${REPO}:${tagOf(work, "HEAD")}`;
+    expect(r.out).toContain(`ERROR: could not write BLACKVAULT_IMAGE=${ref} to .env`);
+    expect(r.out).toContain("Update complete.");
+    expect(callLines(r.calls).filter((l) => l.startsWith("compose ps")).length).toBeGreaterThan(0);
+    expect(history(work)).toContain(`2026.11.1-aaaaaaa -> ${tagOf(work, "HEAD")} image`);
+    expect(envFile(work)).toBe(env);
+  });
+
+  it("--use-images: the BLACKVAULT_SOURCE write is still tried, and reported", async () => {
+    const work = cloneWithLines();
+    install(work, []);
+    const url = await registry(200);
+    const r = await run(work, "", { BV_REGISTRY_URL: url, BV_STUB_LOCK_ENV_ON_UP: "1" }, ["--use-images"]);
+    fs.chmodSync(path.join(work, ".env"), 0o644);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("ERROR: could not write BLACKVAULT_IMAGE=");
+    expect(r.out).toContain("ERROR: could not write BLACKVAULT_SOURCE=image to .env");
+    expect(r.out).toContain("Update complete.");
+    expect(history(work)).toMatch(/ image\n$/);
   });
 });
 
