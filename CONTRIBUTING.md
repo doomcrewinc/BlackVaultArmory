@@ -7,19 +7,20 @@ commits always agree.
 
 | Branch | Off | Into | Purpose |
 |---|---|---|---|
-| `master` | — | — | Production. Only receives merges from `develop` or a hotfix. |
+| `master` | — | — | Production. Moves only when the **Promote** workflow fast-forwards it to a tested `develop` commit. |
 | `develop` | — | — | Integration trunk. GitHub default. All feature PRs land here. |
 | `feat/<slug>` | `develop` | `develop` | New functionality. |
 | `fix/<slug>` | `develop` | `develop` | Bug fixes. |
 | `chore/<slug>` | `develop` | `develop` | Tooling, deps, CI. |
 | `docs/<slug>` | `develop` | `develop` | Documentation only. |
-| `hotfix/<slug>` | `master` | `master` + `develop` | Urgent production fix that cannot wait for develop. |
+| `hotfix/<slug>` | `develop` | `develop` | Urgent production fix; reaches `master` through **Promote** like everything else. See **Hotfixes**. |
 | `V1.2` | — | — | Tracks upstream `theaveragedeveloper/BlackVaultArmory`. Do not develop here. |
 
 Never commit directly to `master` or `develop`. Open a PR; CI must pass before merge.
 
-We do **not** use `release/` branches, and there are no release tags. Publishing is continuous:
-a `--no-ff` merge of `develop` into `master` publishes `:latest` by itself. See **Publishing**.
+We do **not** use `release/` branches, and there are no release tags. Every merge to `develop`
+publishes an image; a **promotion** moves `master` and `:latest` to a `develop` commit whose image
+has passed the install tests. See **Publishing**.
 Cut a `release/<calver>` branch only if `develop` must keep moving during a long stabilization
 window.
 
@@ -513,6 +514,8 @@ CalVer `YYYY.M.D` plus a short sha, e.g. `2026.9.26-81f8b3a`.
 - That one string is both the image tag and the `APP_VERSION` build arg, so the version the
   Settings page and `/api/health` report is always an image tag you can pull. Do not introduce a
   second source for it.
+- `:latest` is not a version of its own: it is a pointer to one `:<calver>-<sha7>` manifest, set by
+  a promotion.
 - `package.json`'s `version` field is npm metadata only. Nothing reads it at runtime.
 
 **No leading zeros.** `2026.9.20` is valid; `2026.09.20` is not valid semver and npm will reject
@@ -520,29 +523,35 @@ it. The derive script strips them.
 
 ## Publishing
 
-There is no release ritual and there are no release tags. **Merging is publishing.**
+There are no release tags and no release ritual. Merging to `develop` publishes; a promotion
+releases.
 
-| Push to  | Publishes                                              |
-| -------- | ------------------------------------------------------ |
-| `master` | `ghcr.io/doomcrewinc/blackvaultarmory:latest` + `:<calver>-<sha7>` |
-| `develop`| `ghcr.io/doomcrewinc/blackvaultarmory:develop` + `:<calver>-<sha7>` |
+| Event | Result |
+| ----- | ------ |
+| Push to `develop` | `publish.yml` pushes `ghcr.io/doomcrewinc/blackvaultarmory:develop` + `:<calver>-<sha7>` |
+| Push to any other branch, including `master` | Nothing is published |
+| `promote.yml` run (manual, `dry_run` off) | `master` fast-forwards to a `develop` commit, and `:latest` is pointed at that commit's existing `:<calver>-<sha7>` manifest |
 
-Every build pushes the immutable `:<calver>-<sha7>`, so any deploy can be pinned to an exact
-commit and rolled back to one. `.github/workflows/publish.yml` builds `linux/amd64` and
+Every commit gets the immutable `:<calver>-<sha7>`, so any deploy can be pinned to an exact
+commit and rolled back to one. It is written once: `scripts/ci/check-pinned-tag-free.sh` asks the
+registry before the builds and again before the tags are pushed, and a tag that is already
+published, or a registry that cannot say, fails the run with no tag pushed. Re-running the run of
+a commit that already has its image therefore fails; re-running one that never got it publishes
+it. The check asks anonymously, as installs do, so the package must be public. `.github/workflows/publish.yml` builds `linux/amd64` and
 `linux/arm64`, each on a runner of its own architecture (no emulation), then one last job ties the
 two images into a manifest list and writes the tags. Every job has a time limit, so a build that
 hangs fails instead of holding up the merges queued behind it.
 
-A push to any other ref publishes **nothing**: the derive script has no default arm and exits 1
-on an unmapped ref, and `:latest` is produced in exactly one place — the `master` arm of
-`floating_tag_for`. A redundant assertion in `derive()` re-checks the result, so a careless edit
-to that case statement fails the build instead of overwriting the tag every installed user pulls.
-Both halves are covered by `scripts/ci/derive-image-tags.test.ts`, including a mutation test.
+`:latest` is produced in exactly one place: `scripts/ci/promote-retag.sh`, run by the `retag` job
+of `promote.yml`. A build never pushes it. `floating_tag_for` in `scripts/ci/derive-image-tags.sh`
+has no arm that prints `latest` (an unmapped ref exits 1), and a redundant assertion in `derive()`
+re-checks the result, so a careless edit fails the build instead of overwriting the tag every
+`latest`-line install pulls. Both halves are covered by `scripts/ci/derive-image-tags.test.ts`,
+including a mutation test.
 
 To see what a branch would push, without a runner:
 
 ```bash
-bash scripts/ci/derive-image-tags.sh master "$(git rev-parse HEAD)"
 bash scripts/ci/derive-image-tags.sh develop "$(git rev-parse HEAD)"
 ```
 
@@ -552,31 +561,66 @@ a newer run cancelling an older one could leave a floating tag behind. The concu
 per-ref, so successive merges to the same branch queue rather than race. Note that GitHub still
 drops a *pending* run when a newer one queues behind the same group: a commit sandwiched between
 two rapid merges may not get an image. Re-run its workflow run from the Actions tab if you need
-one.
+one. Promotion refuses a commit that has no image.
 
-To promote `develop` to a published `:latest`, merge it:
+### Promoting `develop` to `latest`
+
+Run the **Promote** workflow from the Actions tab, or:
 
 ```bash
-git checkout master && git pull
-git merge --no-ff develop
-git push origin master
+gh workflow run promote.yml --repo doomcrewinc/BlackVaultArmory -f dry_run=true
 ```
 
-> **Note on the no-direct-commits rule.** The `develop` -> `master` merge is the documented
-> exception to it. If you enable branch protection requiring the `verify` check on those
-> branches, the operator needs permission to bypass it — otherwise merge `develop` -> `master`
-> via PR as well.
+It never builds: it moves `master`, then re-tags an image that was already built and checked. Inputs:
+
+| Input | Default | Meaning |
+| ----- | ------- | ------- |
+| `dry_run` | `true` | Run every gate and test, report what would be promoted, push nothing. Set it to `false` to promote. |
+| `target` | empty = `develop`'s head | A commit on `develop` (7-40 hex digits) to promote. Everything before it on `develop` ships too. |
+| `upgrade_from` | empty = current `master` | An image tag `<calver>-<sha7>` the upgrade legs start from. See below. |
+
+The jobs, in order; each refuses on failure:
+
+1. **gate**: `master` must fast-forward to the target (when `master` already is, or contains, the
+   target the run ends green with "nothing to promote" and the rest is skipped); CI must be green on
+   that exact commit; its `:<calver>-<sha7>` must be published with both architectures (the manifest
+   digest is recorded); and a given `upgrade_from` must be published and be an earlier commit of the
+   target.
+2. **install-test**, four legs on amd64: **fresh** and **upgrade**, each on **sqlite** and
+   **postgres**. A fresh leg runs the target's `install.sh` in image mode (line `latest`), then checks
+   health, the version, a first admin sign-in and sample data of every item kind. An upgrade leg
+   installs the start point (the current `master`, or `upgrade_from`'s commit), seeds data and a
+   photo, then runs the **installed (old)** `update.sh` against the target, as a user would, and checks
+   the same things, that the old script handed over to the new one, `update-history.log`, and that
+   every seeded row and the photo read back unchanged. Each leg also checks that the container runs
+   the digest the gate recorded.
+3. **promote**: fast-forwards `master` to the target. Skipped on a dry run.
+4. **retag**: points `:latest` at the digest the gate recorded (`promote-retag.sh`). It refuses if
+   `:<calver>-<sha7>` has been re-pushed since the gate, and reads `latest` back to check it.
+5. **report**: always runs; the summary's final word.
+
+**If `retag` fails after `promote` succeeded** (`master` has moved, `:latest` has not), re-run
+just that job: in the failed run, **Re-run failed jobs**. The gate's recorded digest is reused, so
+it re-tags the same image that was tested. It is safe to repeat.
+
+**The first promotion must set `upgrade_from`.** `master` still holds the V1-era code, which is not a
+meaningful start point. Dispatch the first promotion with `upgrade_from` set to the version of a real
+`develop` install, the tag its Settings page or `/api/health` reports (for example `2026.9.26-81f8b3a`).
+Leave it empty from then on. Do a `dry_run` first.
+
+The `ghcr.io` package must be public for installs to pull anonymously. No Action can change
+that; it is a one-time setting under Settings, Packages, Package settings, Change visibility.
+
+For the user side of this (lines, switching, rollback) see **Releases, lines and updates** in
+`README.md`.
 
 ## Hotfixes
 
-```bash
-git checkout master && git pull
-git checkout -b hotfix/<slug>
-# ...fix, commit...
-gh pr create --base master --title "hotfix: <slug>"
-# merging it publishes :latest; port it back so develop does not regress:
-git checkout develop && git pull && git merge master && git push origin develop
-```
+Land the fix on `develop` with a `hotfix/<slug>` PR, let `publish.yml` build it, then promote.
+There is no separate path to `master`: pushing to `master` directly publishes nothing, and a commit
+on `master` that is not on `develop` stops every later promotion (`master` can no longer
+fast-forward) until `develop` has merged `master`. Promoting a commit also ships every commit
+before it on `develop`, so a fix ships together with whatever precedes it there.
 
 ## Syncing with upstream
 

@@ -60,24 +60,43 @@ changing nothing, if Compose is missing or too old.
 > BlackVault keeps running on the old version and your data is untouched. Upgrade Docker Compose,
 > then run the update again.
 
-> ⚠️ **Windows users:** Use `install.bat` — do **not** run `install.sh` and do **not** install Git Bash.
-> `install.bat` is the Windows version and does the exact same thing.
+> ⚠️ **Windows users:** Use `install.bat` — do **not** run `install.sh`. `install.sh` is a Mac/Linux
+> script and is not supported on Windows; `install.bat` is the Windows version and does the exact
+> same thing. You do not need to open or use Git Bash: `install.bat` and `update.bat` never call it.
+> They call `git.exe`, which **Git for Windows** installs.
 
 ---
 
 ## Installation — Windows 🪟
 
-### Step 1 — Download BlackVault
+### Step 1 — Install Git for Windows
 
-Go to the [BlackVault GitHub page](https://github.com/doomcrewinc/BlackVaultArmory), click **Code → Download ZIP**, and save it somewhere you'll find it (e.g. your Desktop).
+Download it from [git-scm.com](https://git-scm.com/download/win) and run the installer. Accepting
+every default is fine, including the one that puts Git on your `PATH` (**Git from the command
+line and also from 3rd-party software**). That is the only part BlackVault uses. The installer
+also adds a program called Git Bash; you can ignore it.
 
-### Step 2 — Extract the ZIP
+BlackVault runs the published, tested image only when its folder is a Git checkout. Without Git
+you can still install from a ZIP, which builds BlackVault from source on your machine (see
+[ZIP install: build from source](#zip-install-build-from-source)).
 
-Right-click the downloaded ZIP and choose **Extract All**. Extract it to a folder like `C:\BlackVault`.
+### Step 2 — Download BlackVault
+
+Open **Command Prompt** (press the Windows key, type `cmd`, press Enter), then copy and paste:
+
+```cmd
+git clone https://github.com/doomcrewinc/BlackVaultArmory.git
+```
+
+Then go into the folder:
+
+```cmd
+cd BlackVaultArmory
+```
 
 ### Step 3 — Run the installer
 
-Open the extracted folder and **double-click `install.bat`**.
+Open the `BlackVaultArmory` folder in File Explorer and **double-click `install.bat`**.
 
 > 💡 If it flashes and closes, open **Command Prompt** and run:
 > ```cmd
@@ -88,7 +107,9 @@ Open the extracted folder and **double-click `install.bat`**.
 > install.bat
 > ```
 
-The installer will ask three questions — press **Enter** to accept the defaults:
+In a Git checkout the installer first asks **which line to follow** — press **Enter** for
+`latest` (tested releases; see [Releases, lines and updates](#releases-lines-and-updates)).
+Then it will ask three questions — press **Enter** to accept the defaults:
 - Where to store your data → press Enter
 - Which port to use → press Enter
 - Which database to use → press Enter for **PostgreSQL** (recommended), or type `2` for SQLite
@@ -109,7 +130,8 @@ putting BlackVault behind nginx, Caddy, Traefik or similar.
 For PostgreSQL the installer generates a random database password and saves it in `.env`
 (it is never shown). **Keep `.env` safe** — your database cannot be opened without it.
 
-It will then build and start BlackVault. **This can take 5–10 minutes the first time.**
+It will then download the published BlackVault image and start it. **This can take a few minutes the first time.**
+(A ZIP install, which has no Git, builds from source instead: 5–10 minutes.)
 
 ### Step 4 — Open BlackVault
 
@@ -149,7 +171,9 @@ cd BlackVaultArmory
 chmod +x install.sh && ./install.sh
 ```
 
-The installer will ask three questions — press **Enter** to accept the defaults:
+In a Git checkout the installer first asks **which line to follow** — press **Enter** for
+`latest` (tested releases; see [Releases, lines and updates](#releases-lines-and-updates)).
+Then it will ask three questions — press **Enter** to accept the defaults:
 - Where to store your data → press Enter
 - Which port to use → press Enter
 - Which database to use → press Enter for **PostgreSQL** (recommended), or type `2` for SQLite
@@ -166,7 +190,8 @@ putting BlackVault behind nginx, Caddy, Traefik or similar.
 For PostgreSQL the installer generates a random database password and saves it in `.env`
 (it is never shown). **Keep `.env` safe** — your database cannot be opened without it.
 
-It will then build and start BlackVault. **This can take 5–10 minutes the first time.**
+It will then download the published BlackVault image and start it. **This can take a few minutes the first time.**
+(A ZIP install, which has no Git, builds from source instead: 5–10 minutes.)
 
 ### Step 5 — Open BlackVault
 
@@ -178,7 +203,7 @@ http://localhost:3000
 
 ✅ **BlackVault is running.**
 
-> 💡 **Don't have Git?** Go to the [GitHub page](https://github.com/doomcrewinc/BlackVaultArmory), click **Code → Download ZIP**, extract it, open Terminal in that folder, then start from Step 4.
+> 💡 **Don't have Git?** Use the ZIP route in [ZIP install: build from source](#zip-install-build-from-source), then start from Step 4. It builds BlackVault on your machine and cannot run the published image.
 
 ---
 
@@ -204,7 +229,9 @@ cd BlackVaultArmory
 chmod +x install.sh && ./install.sh
 ```
 
-The installer will ask three questions — press **Enter** to accept the defaults:
+In a Git checkout the installer first asks **which line to follow** — press **Enter** for
+`latest` (tested releases; see [Releases, lines and updates](#releases-lines-and-updates)).
+Then it will ask three questions — press **Enter** to accept the defaults:
 - Where to store your data → press Enter
 - Which port to use → press Enter
 - Which database to use → press Enter for **PostgreSQL** (recommended), or type `2` for SQLite
@@ -221,7 +248,8 @@ putting BlackVault behind nginx, Caddy, Traefik or similar.
 For PostgreSQL the installer generates a random database password and saves it in `.env`
 (it is never shown). **Keep `.env` safe** — your database cannot be opened without it.
 
-It will then build and start BlackVault. **This can take 5–10 minutes the first time.**
+It will then download the published BlackVault image and start it. **This can take a few minutes the first time.**
+(A ZIP install, which has no Git, builds from source instead: 5–10 minutes.)
 
 ### Step 5 — Open BlackVault
 
@@ -266,6 +294,193 @@ Mac / Linux:
 
 Updating to the release that made `BLACKVAULT_PUBLIC_URL` required? Run `git pull` first, then
 the update script — see [Updating without losing data](#updating-without-losing-data).
+
+---
+
+## Releases, lines and updates
+
+BlackVault is published as a Docker image, `ghcr.io/doomcrewinc/blackvaultarmory`. An install that
+is a Git checkout runs the published image that belongs to the commit it has checked out, instead
+of building it on your machine. The installer and `update.sh` / `update.bat` do this for you;
+nothing here is needed for a normal install or update.
+
+### The two lines
+
+A **line** says which branch your install follows. It is `BLACKVAULT_LINE` in `.env`.
+
+| Line | Branch | What you get |
+|---|---|---|
+| `latest` | `master` | Tested releases. A version reaches `latest` only after a promotion: that exact image passes a fresh install and an upgrade from the previous release, on SQLite and on PostgreSQL. **Recommended.** |
+| `develop` | `develop` | Every change, as soon as it is merged and its image is built. Not separately tested. |
+
+A new install in a Git checkout asks which line to follow (Enter = `latest`) and writes
+`BLACKVAULT_LINE` and `BLACKVAULT_SOURCE=image` to `.env`. Until the first promotion, `master` has
+no image installs: an install or update with `BLACKVAULT_LINE=latest` warns that the line is not
+ready yet and stays on `develop` (the branch a clone starts on), running `develop`'s image. `update.sh` / `update.bat` then pulls,
+works out the image of the commit that is checked out, downloads it and starts it. The image is
+named by the commit, `ghcr.io/doomcrewinc/blackvaultarmory:<year.month.day>-<sha>`, for example
+`ghcr.io/doomcrewinc/blackvaultarmory:2026.9.26-81f8b3a`. The tag is also the version the Settings
+page and `/api/health` report.
+
+| `.env` key | Values | Meaning |
+|---|---|---|
+| `BLACKVAULT_LINE` | `latest`, `develop` | The branch to follow. Absent: stay on the branch that is checked out. |
+| `BLACKVAULT_SOURCE` | `image`, `build` | Run the published image, or build from source. Absent: `build`. |
+| `BLACKVAULT_IMAGE` | a full image name with its tag | The image that is running. Written by the scripts; change it only for a rollback (below). |
+
+Image mode needs `git` (on Windows, `git.exe` from Git for Windows). On Mac and Linux it also uses
+`curl` and `jq` to ask the registry whether the image is there yet; without them the script says
+so and offers a local build.
+
+### Switching lines
+
+Change `BLACKVAULT_LINE` in `.env` and run the update script. It switches the checkout to the
+line's branch and starts again from that branch's own script. The rules:
+
+- `latest` to `develop` is always allowed.
+- `develop` to `latest` is **refused** while `master` does not contain the version you are
+  running: running `master` then would start an older version on a database a newer one may have
+  changed. The script says so and stops before anything is rebuilt or restarted: the running
+  version keeps running and `.env` is unchanged. The checkout itself has already been pulled to the
+  newest `develop` commit by then (the pull comes before the switch). Wait for the next promotion
+  and run the update again, or set `BLACKVAULT_LINE=develop`.
+- A checkout with local changes, or a local branch with commits GitHub does not have, is not
+  switched: the script stops and says so.
+- If the line's branch has no image installs yet (`WARNING: the ... line is not ready yet`), the
+  script stays on the current branch and carries on.
+- A detached HEAD (a commit you checked out on purpose) is neither pulled nor switched.
+
+### Moving an existing install to the image
+
+An install runs the image only when `BLACKVAULT_SOURCE=image`; with it absent or `build`, the install
+builds from source. To move one to the image, from the BlackVault folder:
+
+```bash
+./update.sh --use-images
+```
+
+On Windows:
+
+```cmd
+update.bat --use-images
+```
+
+This sets `BLACKVAULT_SOURCE=image` and then updates. It checks first, and changes nothing, when
+the install is not a Git checkout (a ZIP install) or git is missing. It does not change your line:
+to follow `latest`, also add `BLACKVAULT_LINE=latest` to `.env`. To go back to building from source,
+set `BLACKVAULT_SOURCE=build` in `.env` and remove the `BLACKVAULT_IMAGE` line.
+
+### When the image is not there yet
+
+Every merge to `develop` builds an image, which takes a few minutes. If you update straight after a
+merge, the image for your commit may not exist yet. In image mode the script waits for it, up to
+25 minutes, printing a line per check. If it still is not there (or the registry cannot be reached,
+or the download fails) the script says which, and asks **Build locally instead?** (default: no).
+
+- **No:** it stops (`.env is as it was. Nothing was rebuilt or restarted.`). The `git pull` and any
+  branch switch have already happened, but the version that runs is unchanged and `.env` still names it.
+- **Yes:** it builds the image on your machine and starts it, for this run only. `.env` stays in
+  image mode, so the next update pulls the published image again.
+
+### The update history
+
+Each update that ends with a healthy app adds one line to `update-history.log` in the BlackVault
+folder:
+
+```
+2026-11-28T14:03:09Z 2026.11.20-1a2b3c4 -> 2026.11.28-5d6e7f8 image
+```
+
+The fields are the UTC time, the version before, the version after, and the mode: `image` (pulled),
+`build` (built from source) or `build-fallback` (an image-mode update that built locally, above).
+In build mode a version reads `build@<sha>`. An update that ended unhealthy is not recorded; the
+summary the script printed still names both versions.
+
+### Rolling back
+
+Rolling back is not a command. In image mode, the version to go back to is the one before the
+arrow on the last line of `update-history.log`.
+
+> ⚠️ **If the update applied a database migration, putting the old image back is not enough.**
+> BlackVault applies pending migrations when it starts, and nothing undoes them. An older image
+> started on a database a newer one has migrated can fail to read or write it, or run and
+> mis-handle data. Treat every update that may have changed the database as needing its snapshot
+> restored. You cannot tell from the outside which updates did, so when in doubt, restore it.
+
+Do this in order, from the BlackVault folder. First stop BlackVault:
+
+```bash
+docker compose down
+```
+
+**1. Restore the snapshot the update took.** Every update snapshots the database into `backups/`
+before it starts the new image: `backups/blackvault-<timestamp>.db` on SQLite and
+`backups/blackvault-<timestamp>.sql` on PostgreSQL. Use the one with that update's timestamp. These
+files are unencrypted copies of your data; delete them when you are done. Restoring drops everything entered since the
+update. Only the database is put back: `uploads/` is left as it is, and the update's copy of it is
+`backups/uploads-<timestamp>/`.
+
+- SQLite: with BlackVault stopped, copy the snapshot over `<DATA_DIR>/db/vault.db` (`DATA_DIR` is in
+  `.env`; on Linux this needs `sudo`). The snapshot may sit beside `-journal` and `-wal` files
+  (`blackvault-<timestamp>.db-wal`); copy those over `vault.db-journal` / `vault.db-wal` too. If
+  there is no such file beside the snapshot, delete any `vault.db-wal` and `vault.db-journal`
+  next to the live `vault.db`, or SQLite will replay them onto the restored file.
+- PostgreSQL: the snapshot is a plain `pg_dump`, so it loads into an **empty** database. Start only
+  the database:
+
+  ```bash
+  docker compose up -d db
+  ```
+
+  Empty it:
+
+  ```bash
+  docker compose exec -T db psql -U blackvault -d blackvault -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+  ```
+
+  Load the snapshot:
+
+  ```bash
+  docker compose exec -T db psql -U blackvault -d blackvault < backups/blackvault-<timestamp>.sql
+  ```
+
+**2. Put the old image back.** Set `BLACKVAULT_IMAGE` in `.env` to the repository followed by the
+tag from the history file:
+
+```
+BLACKVAULT_IMAGE=ghcr.io/doomcrewinc/blackvaultarmory:2026.11.20-1a2b3c4
+```
+
+Download it, then start without building:
+
+```bash
+docker compose pull blackvault
+```
+
+```bash
+docker compose up -d --no-build
+```
+
+Do not run `update.sh` / `update.bat` until you want to move forward again: it pins the image of the
+commit that is checked out, which undoes the rollback.
+
+### ZIP install: build from source
+
+You can still install without Git: on the [GitHub page](https://github.com/doomcrewinc/BlackVaultArmory)
+click **Code → Download ZIP**, extract it, and run `install.bat` (Windows) or `./install.sh` (Mac
+and Linux) from that folder. Such an install **builds BlackVault from source** on your machine and
+writes `BLACKVAULT_SOURCE=build` to `.env`. It has no `.git`, so it cannot follow a line or run the
+published image, and `--use-images` refuses on it. To update it, download a newer ZIP, copy its
+files over the folder (keep `.env` and `data`), and run `update.bat` / `update.sh`.
+
+To move a ZIP install to the published image, install Git and clone BlackVault into a new folder.
+First **stop the old install** (`docker compose down` in its folder), then copy into the clone:
+`.env`, your data folder (the `DATA_DIR` in `.env`; the PostgreSQL folder `data/postgres` must keep
+its ownership and permissions, so copy it as the same user that owns it, e.g. `cp -a` with `sudo` on
+Linux), and the **`secrets/` folder**, which holds `blackvault_encryption_key`. Without that key a
+new one is created and the encrypted fields of the copied database cannot be read. (An install
+that keeps its key in `BLACKVAULT_ENCRYPTION_KEY` in `.env` or the shell needs no `secrets/` copy.)
+Then run `--use-images` in the clone as above.
 
 ---
 
@@ -390,7 +605,12 @@ docker compose up -d
 1. Open the project folder in File Explorer
 2. Double-click `install.bat`
 
-You do not need Git Bash or WSL. `install.bat` does the exact same thing.
+You do not need WSL, and you do not need to open Git Bash. `install.bat` does the exact same thing.
+
+**`install.bat` says git was not found, or `update.bat --use-images` says it needs git:** install
+[Git for Windows](https://git-scm.com/download/win) (defaults are fine; it must end up on your
+`PATH`), open a **new** Command Prompt, and run the script again. Git is needed to run the
+published image; without it a ZIP install builds from source.
 
 ---
 

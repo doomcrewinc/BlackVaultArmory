@@ -358,7 +358,7 @@ jobs:
   encryption-key-linux:
     name: Encryption key on Linux Docker
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -381,6 +381,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # old-update-linux.sh checks out the 663523c commit.
+          fetch-depth: 0
 
       - name: Install, start, rotate as a non-root host user
         run: ./scripts/ci/encryption-key-linux.sh
@@ -389,11 +391,17 @@ jobs:
       # entrypoint warns and starts anyway, and a real backup then works when
       # the app can write there and fails naming the folder when it cannot.
       - name: Full backups, the entrypoint and a backup folder that refuses chown
-        run: ./scripts/ci/full-backup-entrypoint-linux.sh app-blackvault
+        run: ./scripts/ci/full-backup-entrypoint-linux.sh blackvault:local
 
       # Takes over the install the first step left (its header has the list).
       - name: Full backups, backup / restore / rollback / re-encrypt (SQLite and PostgreSQL)
         run: ./scripts/ci/full-backup-linux.sh
+
+      # Last, because it removes the containers the steps above left: an
+      # install built at develop 663523c, updated by that commit's own
+      # update.sh against this tree. It must stay in build mode.
+      - name: An old update.sh against this tree keeps a build-mode install
+        run: ./scripts/ci/old-update-linux.sh
 
   # ---------------------------------------------------------------------------
   docker-image:

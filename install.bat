@@ -25,6 +25,7 @@ echo.
 set "BLACKVAULT_DATABASE_URL="
 set "BLACKVAULT_DB_PROVIDER="
 set "BLACKVAULT_POSTGRES_PASSWORD="
+set "BLACKVAULT_IMAGE="
 set "DATA_DIR="
 set "PORT="
 set "DB_PROVIDER="
@@ -32,6 +33,12 @@ set "POSTGRES_PASSWORD="
 set "ENV_DATA_DIR="
 set "ENV_PORT="
 set "ENV_ACL_FAILED="
+set "ENV_WRITE_FAILED="
+set "EXISTING_SOURCE="
+set "EXISTING_IMAGE="
+set "SOURCE=build"
+set "LINE="
+set "IMAGE_REF="
 
 :: ── Prerequisites check ─────────────────────────────────────
 where docker >nul 2>&1
@@ -71,11 +78,55 @@ if /i "!DB_PROVIDER!"=="sqlite" (
 if not defined EXISTING_OK goto :check_legacy_env
 echo Your data is at: !ENV_DATA_DIR! (!DB_PROVIDER!)
 if /i not "!DB_PROVIDER!"=="sqlite" call :check_postgres_env
+:: The mode recorded in .env is kept: image mode pulls the image .env names
+:: (:pull_or_build); absent or build builds. Both lines are checked before
+:: anything is written. As install.sh.
+call :env_value BLACKVAULT_SOURCE
+set "EXISTING_SOURCE=!_EV!"
+if defined _EV_BAD goto :env_unreadable
+if not "!EXISTING_SOURCE!"=="image" goto :existing_key
+call :env_value BLACKVAULT_IMAGE
+set "EXISTING_IMAGE=!_EV!"
+if defined _EV_BAD goto :env_unreadable
+:existing_key
 :: This image refuses to start without the field-encryption key; an
 :: existing key is never touched.
 call :ensure_encryption_key
 if errorlevel 1 goto :key_failed
+:: Image mode with no BLACKVAULT_IMAGE: the last update built locally (the
+:: image was not published yet), and that build is started as it is. With
+:: no local build to start (a first install that stopped at "Build locally
+:: instead?", or a removed image), the image of the checked-out commit is
+:: pinned and pulled as below, so Compose does not build one the user did
+:: not ask for. As install.sh.
+if defined EXISTING_IMAGE goto :existing_pull
+if not "!EXISTING_SOURCE!"=="image" goto :existing_start
+docker image inspect blackvault:local >nul 2>&1
+if not errorlevel 1 goto :existing_start
+set "_HEAD="
+if exist ".git" for /f "usebackq delims=" %%H in (`git rev-parse HEAD 2^>nul`) do set "_HEAD=%%H"
+if not defined _HEAD goto :existing_no_image
+call :image_tag _HEAD
+if errorlevel 1 goto :existing_no_image
+set "EXISTING_IMAGE=!IMAGE_REF!"
+echo No local build to start: using the published image of this checkout.
+:existing_pull
+echo Image: !EXISTING_IMAGE!
+call :pull_or_build EXISTING_IMAGE
+if errorlevel 1 goto :image_stopped
 echo Starting with existing configuration...
+set "BLACKVAULT_IMAGE=!BV_UP_IMAGE!"
+%COMPOSE% up -d --no-build
+if errorlevel 1 goto :compose_failed
+set "BLACKVAULT_IMAGE="
+call :record_image EXISTING_IMAGE
+if errorlevel 1 goto :image_stopped
+goto :summary_existing
+:existing_start
+:: Build mode, or image mode starting its local build: the local build
+:: tag, even when .env still names a published image.
+echo Starting with existing configuration...
+set "BLACKVAULT_IMAGE=blackvault:local"
 %COMPOSE% up -d
 if errorlevel 1 goto :compose_failed
 goto :summary_existing
@@ -83,8 +134,8 @@ goto :summary_existing
 :: ── Check for legacy .blackvault.env (migrate it) ────────────
 :check_legacy_env
 set "DB_PROVIDER="
-if exist ".env" goto :detect_legacy_data
-if not exist ".blackvault.env" goto :detect_legacy_data
+if exist ".env" goto :line_and_image
+if not exist ".blackvault.env" goto :line_and_image
 echo Found legacy config file: .blackvault.env
 echo Migrating to .env (Docker reads .env automatically)...
 copy /Y ".blackvault.env" ".env" >nul
@@ -97,8 +148,8 @@ echo Migrated. Original .blackvault.env kept as backup.
 echo.
 call :read_env
 if defined ENV_UNREADABLE goto :env_unreadable
-if not defined ENV_DATA_DIR goto :detect_legacy_data
-if not exist "!ENV_DATA_DIR!\db\vault.db" goto :detect_legacy_data
+if not defined ENV_DATA_DIR goto :line_and_image
+if not exist "!ENV_DATA_DIR!\db\vault.db" goto :line_and_image
 :: Legacy configs predate PostgreSQL support: they are always SQLite, and a
 :: .env with no COMPOSE_PROFILES line runs SQLite on the one compose file.
 set "DB_PROVIDER=sqlite"
@@ -113,6 +164,78 @@ if errorlevel 1 goto :compose_failed
 echo.
 echo Update complete. Your data is unchanged.
 goto :summary_existing
+
+:: ── Line and image (new installs) ────────────────────────────
+:: Mirrors install.sh. A git checkout runs the published image of its own
+:: commit: the line picks the branch, the branch's HEAD picks the image. A
+:: ZIP install (no .git), or one with no git on PATH, builds from source. An
+:: install found above kept its mode and has ended.
+:: The branch is switched before anything is written. `git switch` replaces
+:: this file, and cmd.exe reads a running batch file by byte offset, so the
+:: switch, the run of the switched-in install.bat (with the line passed in
+:: BLACKVAULT_INSTALL_LINE, so it is not asked twice) and the exit are ONE
+:: parenthesised block: cmd.exe reads a block whole before it runs it, so
+:: no byte of the replaced file is read after the switch.
+:: Two cases stay on the checked-out commit: a detached HEAD (a commit chosen
+:: on purpose), and a line whose branch has no scripts/image-ref.sh yet (it
+:: predates image installs, so its install.bat would build from source).
+:: The line is written to .env either way.
+:line_and_image
+set "SOURCE=build"
+set "LINE="
+set "IMAGE_REF="
+set "CURRENT_BRANCH="
+if not exist ".git" goto :line_done
+where git >nul 2>&1
+if errorlevel 1 goto :line_no_git
+git rev-parse --is-inside-work-tree >nul 2>&1
+if errorlevel 1 goto :line_no_git
+if defined BLACKVAULT_INSTALL_LINE (set "LINE=!BLACKVAULT_INSTALL_LINE!") else call :install_line_prompt
+set "BLACKVAULT_INSTALL_LINE="
+call :line_branch LINE
+if not defined LINE_BRANCH goto :line_unknown
+for /f "usebackq delims=" %%B in (`git symbolic-ref -q --short HEAD 2^>nul`) do set "CURRENT_BRANCH=%%B"
+if defined CURRENT_BRANCH goto :line_on_branch
+echo Note: this checkout is on a detached HEAD; it stays on this commit.
+goto :line_pin
+:line_on_branch
+if "!CURRENT_BRANCH!"=="!LINE_BRANCH!" goto :line_pin
+call :branch_ready LINE_BRANCH
+if not errorlevel 1 goto :line_switch
+echo WARNING: the !LINE! line is not ready yet: !LINE_BRANCH! has no image installs.
+echo          Staying on !CURRENT_BRANCH! and installing its image.
+goto :line_pin
+:line_switch
+git diff --quiet >nul 2>&1
+if errorlevel 1 goto :line_dirty
+git diff --cached --quiet >nul 2>&1
+if errorlevel 1 goto :line_dirty
+set "BLACKVAULT_INSTALL_LINE=!LINE!"
+(
+  git switch -q "!LINE_BRANCH!"
+  if errorlevel 1 (
+    echo ERROR: could not switch to !LINE_BRANCH! ^(see above^). Nothing was changed.
+    pause
+    exit /b 1
+  )
+  echo Switched to !LINE_BRANCH!. Restarting the installer from it...
+  echo.
+  call "%~nx0" %*
+  exit /b !errorlevel!
+)
+:line_pin
+set "_HEAD="
+for /f "usebackq delims=" %%H in (`git rev-parse HEAD 2^>nul`) do set "_HEAD=%%H"
+call :image_tag _HEAD
+if errorlevel 1 goto :line_no_image
+set "SOURCE=image"
+set "_CHECKOUT=!CURRENT_BRANCH!"
+if not defined _CHECKOUT set "_CHECKOUT=detached HEAD"
+echo Line: !LINE!. Checkout: !_CHECKOUT!. Image: !IMAGE_REF!
+goto :line_done
+:line_no_git
+echo Note: git was not found, so BlackVault will be built from source.
+:line_done
 
 :: ── Detect data in legacy locations ──────────────────────────
 :detect_legacy_data
@@ -317,6 +440,15 @@ goto :env_written
   echo BLACKVAULT_DIRECT_ACCESS_INITIAL=!DIRECT_ACCESS_INITIAL!
 ) > ".env"
 :env_written
+:: BLACKVAULT_SOURCE absent means build: a ZIP install writes it anyway.
+:: BLACKVAULT_IMAGE is added once the image has started (:record_image).
+if "!SOURCE!"=="image" goto :env_write_image_mode
+(echo BLACKVAULT_SOURCE=build)>>".env"
+goto :env_mode_written
+:env_write_image_mode
+(echo BLACKVAULT_LINE=!LINE!)>>".env"
+(echo BLACKVAULT_SOURCE=image)>>".env"
+:env_mode_written
 call :restrict_env
 
 echo Configuration written to .env
@@ -336,8 +468,26 @@ echo.
 call :ensure_encryption_key
 if errorlevel 1 goto :key_failed
 
-:: ── Build and start ───────────────────────────────────────────
+:: ── Get the image and start ───────────────────────────────────
+:: Image mode: pull the pinned image, or, if it is not there, build it only
+:: when the user says so (:pull_or_build). .env gets BLACKVAULT_IMAGE only
+:: once that image has started; a failed write is reported, and the install
+:: goes on to the health wait and the summary, then exits 1 at the end.
 echo.
+if not "!SOURCE!"=="image" goto :build_and_start
+call :pull_or_build IMAGE_REF
+if errorlevel 1 goto :image_stopped
+echo.
+echo Starting BlackVault...
+set "BLACKVAULT_IMAGE=!BV_UP_IMAGE!"
+%COMPOSE% up -d --no-build
+if errorlevel 1 goto :compose_failed
+set "BLACKVAULT_IMAGE="
+call :record_image IMAGE_REF
+if errorlevel 1 set "ENV_WRITE_FAILED=1"
+goto :started
+
+:build_and_start
 echo Building BlackVault image (this may take a few minutes)...
 %COMPOSE% build
 if errorlevel 1 goto :compose_failed
@@ -347,6 +497,7 @@ echo Starting BlackVault...
 %COMPOSE% up -d
 if errorlevel 1 goto :compose_failed
 
+:started
 echo.
 echo Waiting for health check...
 :: Polled for up to two minutes, as in install.sh. A first start runs the
@@ -398,6 +549,9 @@ echo.
 echo   To stop BlackVault:    %COMPOSE% down
 echo   To update BlackVault:  update.bat
 echo.
+:: A .env that could not be written after the start (see above) fails the
+:: install too; said here, before the pause, so it is on the screen.
+if defined ENV_WRITE_FAILED echo ERROR: BlackVault was started, but .env could not be written (see above).
 :: ── First-time setup token (only while no admin account exists) ──
 call :show_setup_token PUBLIC_URL
 pause
@@ -408,6 +562,7 @@ if "!HEALTH!"=="unhealthy" exit /b 1
 if "!HEALTH!"=="restarting" exit /b 1
 if "!HEALTH!"=="exited" exit /b 1
 if "!HEALTH!"=="missing" exit /b 1
+if defined ENV_WRITE_FAILED exit /b 1
 exit /b 0
 
 :summary_existing
@@ -433,6 +588,36 @@ exit /b 1
 :public_url_missing
 echo.
 echo No input received; BLACKVAULT_PUBLIC_URL is required. Aborting.
+pause
+exit /b 1
+
+:line_unknown
+echo ERROR: unknown line "!LINE!": use latest or develop. Nothing was changed.
+pause
+exit /b 1
+
+:line_dirty
+echo ERROR: this checkout has local changes, so it cannot switch to !LINE_BRANCH!.
+echo        See them with: git status
+echo        Nothing was changed.
+pause
+exit /b 1
+
+:line_no_image
+echo ERROR: could not work out the image for this commit. Nothing was changed.
+pause
+exit /b 1
+
+:existing_no_image
+echo ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE, there is no local
+echo        build to start, and the image for this checkout could not be worked out.
+echo        Nothing was changed.
+pause
+exit /b 1
+
+:: :pull_or_build stopped (it said why), or a write after the start failed
+:: (:record_image said what .env should hold).
+:image_stopped
 pause
 exit /b 1
 
@@ -1026,3 +1211,310 @@ set "_KEY="
 if exist "!_EK!" for %%F in ("!_EK!") do if %%~zF EQU 0 del /f /q "!_EK!"
 echo ERROR: could not create the encryption key file secrets\blackvault_encryption_key.
 exit /b 1
+
+:: :set_env_value KEY VAR - replace or append KEY=<value of VAR> in .env and
+:: keep the previous file as .env.bak. Mirrors set_env_value in
+:: scripts/public-url-prompts.sh.
+::   * Every other line is kept byte for byte, including its line ending
+::     (the file is read and written as Latin-1, which round-trips any byte).
+::     findstr /v was tried first and cannot do this: it copies a last line
+::     that has no newline without adding one, so the appended KEY= line was
+::     glued onto it (seen in the Windows CI job).
+::   * A missing final newline is added before the new line, in the file's
+::     own style (CRLF if it has any CRLF, else LF).
+::   * The value is never interpreted: it is passed by variable NAME (CALL
+::     would re-expand a value passed directly) and reaches PowerShell through
+::     the environment, never through quoting.
+::   * WriteAllText truncates the existing .env rather than replacing it, so
+::     the ACL install.bat put on .env is kept.
+:: errorlevel 1 when .env could not be backed up or rewritten.
+:set_env_value
+copy /y ".env" ".env.bak" >nul
+if errorlevel 1 exit /b 1
+set "BV_KEY=%~1"
+set "BV_VALUE=!%~2!"
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $e = [Text.Encoding]::GetEncoding(28591); $p = Join-Path (Get-Location) '.env'; $t = [IO.File]::ReadAllText($p, $e); $cr = [string][char]13; $lf = [string][char]10; $nl = $lf; if ($t.Length -eq 0 -or $t.Contains($cr + $lf)) { $nl = $cr + $lf }; $t = [regex]::Replace($t, '(?m)^' + [regex]::Escape($env:BV_KEY) + '=[^\n]*(\n|$)', ''); if ($t.Length -gt 0 -and -not $t.EndsWith($lf)) { $t += $nl }; [IO.File]::WriteAllText($p, $t + $env:BV_KEY + '=' + $env:BV_VALUE + $nl, $e)"
+set "_SEV_FAILED="
+if errorlevel 1 set "_SEV_FAILED=1"
+set "BV_KEY="
+set "BV_VALUE="
+if defined _SEV_FAILED exit /b 1
+exit /b 0
+
+:: :install_line_prompt - asks which line a new install follows and sets LINE
+:: to latest or develop. Mirrors install_line_prompt in install.sh: Enter, or
+:: the end of input (which set /p cannot tell from Enter), takes latest, so
+:: this never loops at the end of input.
+:install_line_prompt
+echo.
+echo Which line should BlackVault follow?
+echo   latest  - tested releases (recommended)
+echo   develop - every change, as soon as it is merged
+:install_line_again
+set "LINE_INPUT="
+set /p "LINE_INPUT=Line [latest]: "
+if defined LINE_INPUT set "LINE_INPUT=!LINE_INPUT:"=!"
+if defined LINE_INPUT set "LINE_INPUT=!LINE_INPUT: =!"
+if defined LINE_INPUT set "LINE_INPUT=!LINE_INPUT:	=!"
+set "LINE="
+if not defined LINE_INPUT set "LINE=latest"
+if /i "!LINE_INPUT!"=="latest" set "LINE=latest"
+if /i "!LINE_INPUT!"=="develop" set "LINE=develop"
+if defined LINE goto :eof
+echo   Please answer latest or develop.
+goto :install_line_again
+
+:: ════════════════════════════════════════════════════════════
+:: Published images. These mirror scripts/image-ref.sh, which install.sh and
+:: update.sh source; install.bat and update.bat carry identical copies
+:: (scripts/bat-shared-subroutines.test.ts): change all three together.
+:: ════════════════════════════════════════════════════════════
+
+:: :line_branch VAR - the branch an install on the line named in VAR checks
+:: out, in LINE_BRANCH: latest = master, develop = develop; undefined for
+:: anything else (letter case counts). Mirrors bv_line_branch.
+:line_branch
+set "LINE_BRANCH="
+set "_LB=!%~1!"
+if "!_LB!"=="latest" set "LINE_BRANCH=master"
+if "!_LB!"=="develop" set "LINE_BRANCH=develop"
+set "_LB="
+goto :eof
+
+:: :branch_rev VAR - in BRANCH_REV, the commit a switch to the branch named in
+:: VAR lands on: origin's copy when there is one (install.bat and update.bat
+:: call this right after a clone or a pull, so it is current), else the local
+:: branch. errorlevel 1, BRANCH_REV undefined, when neither exists. Mirrors
+:: bv_branch_rev. `~0` takes the commit (as ^{commit} does in the .sh, a
+:: character batch would eat here).
+:branch_rev
+set "BRANCH_REV="
+set "_BR=!%~1!"
+for /f "usebackq delims=" %%R in (`git rev-parse -q --verify "refs/remotes/origin/!_BR!~0" 2^>nul`) do set "BRANCH_REV=%%R"
+if not defined BRANCH_REV for /f "usebackq delims=" %%R in (`git rev-parse -q --verify "refs/heads/!_BR!~0" 2^>nul`) do set "BRANCH_REV=%%R"
+set "_BR="
+if not defined BRANCH_REV exit /b 1
+exit /b 0
+
+:: :branch_ready VAR - errorlevel 0 when the commit :branch_rev finds for the
+:: branch named in VAR has scripts/image-ref.sh, i.e. that branch's own
+:: install and update scripts run published images. A branch from before
+:: image installs (or one that does not exist) is not switched to:
+:: errorlevel 1. Mirrors bv_branch_ready.
+:branch_ready
+call :branch_rev %~1
+if errorlevel 1 exit /b 1
+git cat-file -e "!BRANCH_REV!:scripts/image-ref.sh" >nul 2>&1
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:: :image_tag VAR - the published image of the commit named in VAR (a sha or
+:: HEAD): IMAGE_TAG=<calver>-<sha7> and IMAGE_REF=<repository>:<tag>; both
+:: undefined, errorlevel 1, when the commit or its date cannot be read.
+:: Mirrors bv_image_tag and bv_image_ref: calver is the COMMIT date in UTC,
+:: YYYY.M.D with no leading zeros (calverForDate in src/lib/version.ts). The
+:: date is read as the committer timestamp (seconds since 1970) and turned
+:: into a UTC date by PowerShell, so neither this machine's time zone nor
+:: the committer's can change it. BV_IMAGE_REPO replaces the repository, as
+:: in image-ref.sh.
+:image_tag
+set "IMAGE_TAG="
+set "IMAGE_REF="
+set "_IT_SHA="
+set "_IT_DAY="
+set "BV_IT_CT="
+set "_IT_REV=!%~1!"
+if not defined _IT_REV exit /b 1
+for /f "usebackq tokens=1,2" %%Q in (`git log -1 "--format=%%H %%ct" "!_IT_REV!" -- 2^>nul`) do (set "_IT_SHA=%%Q"& set "BV_IT_CT=%%R")
+if not defined _IT_SHA exit /b 1
+if not defined BV_IT_CT exit /b 1
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -NonInteractive -Command "$d = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:BV_IT_CT).UtcDateTime; '{0}.{1}.{2}' -f $d.Year, $d.Month, $d.Day" 2^>nul`) do set "_IT_DAY=%%D"
+set "BV_IT_CT="
+if not defined _IT_DAY exit /b 1
+set "IMAGE_TAG=!_IT_DAY!-!_IT_SHA:~0,7!"
+set "IMAGE_REF=ghcr.io/doomcrewinc/blackvaultarmory:!IMAGE_TAG!"
+if defined BV_IMAGE_REPO set "IMAGE_REF=!BV_IMAGE_REPO!:!IMAGE_TAG!"
+exit /b 0
+
+:: :image_published VAR - is the image named in VAR (<repository>:<tag>)
+:: published? Mirrors bv_image_published. errorlevel 0: the tag is a manifest
+:: list holding linux/amd64 AND linux/arm64. 1: absent (404), or present
+:: without both platforms (a half-pushed image is not published). 2: cannot
+:: tell - token failure, 5xx, 429, network error, bad JSON, or no curl.exe or
+:: PowerShell; the reason is on stderr.
+:: Registry access is anonymous: a pull token from <registry>/token, then GET
+:: /v2/<repository>/manifests/<tag>, both with curl.exe (part of Windows 10
+:: and later); PowerShell reads the JSON (ConvertFrom-Json). The token goes to
+:: curl.exe as a config line in a file (-K <file>), never on a command line;
+:: the file is written without a BOM (PowerShell's pipe to a native program
+:: adds one, which curl.exe rejects). That file and the two responses are
+:: kept in a folder of their own under TEMP, removed afterwards. BV_REGISTRY_URL replaces https://ghcr.io and
+:: BV_CURL_TIMEOUT the 20 seconds allowed per request, as in image-ref.sh.
+:image_published
+set "BV_IP_REF=!%~1!"
+set "BV_IP_BASE=https://ghcr.io"
+if defined BV_REGISTRY_URL set "BV_IP_BASE=!BV_REGISTRY_URL!"
+set "BV_IP_TMAX=20"
+if defined BV_CURL_TIMEOUT set "BV_IP_TMAX=!BV_CURL_TIMEOUT!"
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; function BvErr($m) { [Console]::Error.WriteLine('image-ref: ' + $m) }; function BvText($p) { if (Test-Path -LiteralPath $p) { ([IO.File]::ReadAllText($p)).Trim() } else { '' } }; function BvCheck($d) { $ref = $env:BV_IP_REF; $i = $ref.LastIndexOf(':'); if ($i -lt 1) { BvErr ('not an image reference: ' + $ref); return 2 }; $name = $ref.Substring(0, $i); $tag = $ref.Substring($i + 1); $repo = $name.Substring($name.IndexOf('/') + 1); $base = $env:BV_IP_BASE; $tmax = $env:BV_IP_TMAX; $tok = Join-Path $d 'token'; $man = Join-Path $d 'manifest'; $err = Join-Path $d 'err'; $code = & curl.exe -sS --stderr $err --max-time $tmax -o $tok -w '%%{http_code}' ($base + '/token?scope=repository:' + $repo + ':pull'); if ($LASTEXITCODE -ne 0) { BvErr ('registry unreachable: ' + (BvText $err)); return 2 }; if ($code -ne '200') { BvErr ('token request failed: HTTP ' + $code); return 2 }; $token = $null; try { $j = [IO.File]::ReadAllText($tok) | ConvertFrom-Json; $token = $j.token; if (-not $token) { $token = $j.access_token } } catch { $token = $null }; if (-not $token) { BvErr 'token response had no token'; return 2 }; $q = [string][char]34; $cfg = Join-Path $d 'auth'; [IO.File]::WriteAllText($cfg, ('header = ' + $q + 'Authorization: Bearer ' + $token + $q + [char]10), [Text.UTF8Encoding]::new($false)); $code = & curl.exe -sS --stderr $err --max-time $tmax -o $man -w '%%{http_code}' -K $cfg -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' ($base + '/v2/' + $repo + '/manifests/' + $tag); if ($LASTEXITCODE -ne 0) { BvErr ('registry unreachable: ' + (BvText $err)); return 2 }; if ($code -eq '404') { return 1 }; if ($code -ne '200') { BvErr ('manifest request failed: HTTP ' + $code); return 2 }; $m = $null; try { $m = [IO.File]::ReadAllText($man) | ConvertFrom-Json } catch { $m = $null }; if ($null -eq $m) { BvErr 'manifest response was not JSON'; return 2 }; $a = @($m.manifests | Where-Object { $_.platform -and $_.platform.os -eq 'linux' } | ForEach-Object { $_.platform.architecture }); if (($a -contains 'amd64') -and ($a -contains 'arm64')) { return 0 }; return 1 }; $d = Join-Path ([IO.Path]::GetTempPath()) ('blackvault-image-' + [guid]::NewGuid().ToString('N')); $r = 2; try { New-Item -ItemType Directory -Path $d | Out-Null; $r = BvCheck $d } catch { BvErr $_.Exception.Message }; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; exit $r"
+set "_IP_RC=!errorlevel!"
+set "BV_IP_REF="
+set "BV_IP_BASE="
+set "BV_IP_TMAX="
+if "!_IP_RC!"=="0" exit /b 0
+if "!_IP_RC!"=="1" exit /b 1
+exit /b 2
+
+:: :monotonic_seconds - SECS: whole seconds on a clock that only moves
+:: forward (the performance counter, counted from boot), to measure a wait.
+:monotonic_seconds
+set "SECS=0"
+for /f "usebackq delims=" %%S in (`powershell -NoProfile -NonInteractive -Command "[long]([Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency)" 2^>nul`) do set "SECS=%%S"
+goto :eof
+
+:: :wait_for_image VAR WAIT INTERVAL - polls :image_published for the image
+:: named in VAR every INTERVAL seconds for up to WAIT seconds, one progress
+:: line per poll on stderr, and always polls at least once. Mirrors
+:: bv_wait_for_image. errorlevel 0: published. 1: the window ended with the
+:: image absent (at least one poll got a definite answer). 2: every poll in
+:: the window failed. The pause between polls is a ping of this machine:
+:: `timeout` refuses to run when the input is redirected.
+:wait_for_image
+set "_WI_REF=!%~1!"
+set /a "_WI_WAIT=%~2"
+set /a "_WI_INT=%~3"
+set "_WI_POLLS=0"
+set "_WI_ANSWERED="
+call :monotonic_seconds
+set "_WI_START=!SECS!"
+:wait_for_image_poll
+set /a _WI_POLLS+=1
+call :image_published _WI_REF
+set "_WI_RC=!errorlevel!"
+if "!_WI_RC!"=="0" (echo image-ref: poll !_WI_POLLS!: !_WI_REF! is published)>&2
+if "!_WI_RC!"=="0" exit /b 0
+if "!_WI_RC!"=="1" set "_WI_ANSWERED=1"
+if "!_WI_RC!"=="1" (echo image-ref: poll !_WI_POLLS!: !_WI_REF! not published yet)>&2
+if "!_WI_RC!"=="2" (echo image-ref: poll !_WI_POLLS!: could not check !_WI_REF!)>&2
+call :monotonic_seconds
+set /a "_WI_LEFT=_WI_WAIT - (SECS - _WI_START) - _WI_INT"
+if !_WI_LEFT! LSS 0 goto :wait_for_image_done
+set /a "_WI_PINGS=_WI_INT + 1"
+if !_WI_INT! GTR 0 ping -n !_WI_PINGS! 127.0.0.1 >nul
+goto :wait_for_image_poll
+:wait_for_image_done
+if defined _WI_ANSWERED exit /b 1
+exit /b 2
+
+:: :pull_or_build VAR - gets the app image named in VAR ready; starts nothing
+:: and writes nothing to .env. Mirrors bv_pull_or_build. Waits for the image
+:: to be published (BV_IMAGE_WAIT_S, default 1500 seconds, polled every
+:: BV_IMAGE_WAIT_INTERVAL_S, default 15), then runs `%COMPOSE% pull
+:: blackvault` with BLACKVAULT_IMAGE set to it in this process only (a
+:: variable in the environment wins over .env in Compose, so .env can keep
+:: the image that runs now). When the image did not appear, could not be
+:: checked or could not be pulled, it says which and asks whether to build
+:: locally (default no). A missing curl.exe or PowerShell is named, and
+:: nothing is polled. Yes: `%COMPOSE% build` of blackvault:local (the default
+:: docker-compose.yml gives BLACKVAULT_IMAGE), for this run only:
+:: BLACKVAULT_SOURCE stays image, so the next update pins and pulls again.
+:: errorlevel 0: the image is there. BV_UP_IMAGE is the image to start: the
+:: caller sets BLACKVAULT_IMAGE to it for `%COMPOSE% up -d --no-build`, then
+:: calls :record_image once that start succeeded. BV_BUILT is 1 after a
+:: local build, undefined after a pull. errorlevel 1: stopped, or the build
+:: failed. Needs COMPOSE and :prompt_yes_no.
+:pull_or_build
+set "_PB_REF=!%~1!"
+set "BV_UP_IMAGE="
+set "BV_BUILT="
+set "_PB_WAIT=1500"
+if defined BV_IMAGE_WAIT_S set "_PB_WAIT=!BV_IMAGE_WAIT_S!"
+set "_PB_INT=15"
+if defined BV_IMAGE_WAIT_INTERVAL_S set "_PB_INT=!BV_IMAGE_WAIT_INTERVAL_S!"
+set /a "_PB_MIN=_PB_WAIT / 60"
+set "_PB_MISSING="
+where curl.exe >nul 2>&1
+if errorlevel 1 set "_PB_MISSING=curl.exe"
+where powershell.exe >nul 2>&1
+if errorlevel 1 set "_PB_MISSING=!_PB_MISSING! powershell.exe"
+if defined _PB_MISSING goto :pull_or_build_missing
+echo Waiting for the image !_PB_REF! (up to !_PB_MIN! minutes)...
+call :wait_for_image _PB_REF !_PB_WAIT! !_PB_INT!
+set "_PB_RC=!errorlevel!"
+if "!_PB_RC!"=="0" goto :pull_or_build_pull
+set "_PB_WHY=Could not check the registry for !_PB_REF! (see above)."
+if "!_PB_RC!"=="1" set "_PB_WHY=The image !_PB_REF! is not published yet (waited !_PB_MIN! minutes)."
+goto :pull_or_build_ask
+:pull_or_build_pull
+echo Pulling !_PB_REF!...
+set "BLACKVAULT_IMAGE=!_PB_REF!"
+%COMPOSE% pull blackvault
+set "_PB_RC=!errorlevel!"
+set "BLACKVAULT_IMAGE="
+set "_PB_WHY=Could not pull !_PB_REF! (see above)."
+if not "!_PB_RC!"=="0" goto :pull_or_build_ask
+set "BV_UP_IMAGE=!_PB_REF!"
+exit /b 0
+:pull_or_build_missing
+set "_PB_WHY=Could not check the registry for !_PB_REF!."
+:pull_or_build_ask
+echo.
+echo !_PB_WHY!
+if defined _PB_MISSING for %%T in (!_PB_MISSING!) do echo %%T is not installed. Install it and run this again to use the published image.
+set "YN_Q=Build locally instead?"
+call :prompt_yes_no n
+if "!YN!"=="y" goto :pull_or_build_build
+echo Stopped. Nothing was started.
+exit /b 1
+:pull_or_build_build
+echo Building BlackVault image (this may take a few minutes)...
+echo This build is for this run only: the next update uses the published image again.
+set "BLACKVAULT_IMAGE=blackvault:local"
+%COMPOSE% build
+set "_PB_RC=!errorlevel!"
+set "BLACKVAULT_IMAGE="
+if not "!_PB_RC!"=="0" exit /b 1
+set "BV_UP_IMAGE=blackvault:local"
+set "BV_BUILT=1"
+exit /b 0
+
+:: :record_image VAR - after a successful start of what :pull_or_build got:
+:: .env gets BLACKVAULT_IMAGE=<the image named in VAR> after a pull (left as
+:: it is when it already says that), and loses its BLACKVAULT_IMAGE line
+:: after a local build, so Compose's default, the local build, is what a
+:: later `docker compose up -d` starts. Mirrors bv_record_image and
+:: bv_record_image_failed: errorlevel 1, after an ERROR saying what .env
+:: should hold so it can be fixed by hand, when .env could not be written.
+:record_image
+set "_RI_REF=!%~1!"
+call :env_value BLACKVAULT_IMAGE >nul
+if defined BV_BUILT goto :record_image_built
+if "!_EV!"=="!_RI_REF!" exit /b 0
+call :set_env_value BLACKVAULT_IMAGE _RI_REF
+if not errorlevel 1 exit /b 0
+echo ERROR: could not write BLACKVAULT_IMAGE=!_RI_REF! to .env. Set it by hand.
+exit /b 1
+:record_image_built
+if not defined _EV_SET exit /b 0
+call :remove_env_value BLACKVAULT_IMAGE
+if not errorlevel 1 exit /b 0
+echo ERROR: could not remove BLACKVAULT_IMAGE from .env. Remove that line by hand.
+exit /b 1
+
+:: :remove_env_value KEY - drop every KEY= line from .env and keep the
+:: previous file as .env.bak. Mirrors remove_env_value in
+:: scripts/public-url-prompts.sh. Every other line is kept byte for byte,
+:: read and written as Latin-1 as :set_env_value does, and the file is
+:: truncated rather than replaced, so its ACL is kept. The key reaches
+:: PowerShell through the environment. errorlevel 1 when .env could not be
+:: backed up or rewritten.
+:remove_env_value
+copy /y ".env" ".env.bak" >nul
+if errorlevel 1 exit /b 1
+set "BV_KEY=%~1"
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $e = [Text.Encoding]::GetEncoding(28591); $p = Join-Path (Get-Location) '.env'; $t = [IO.File]::ReadAllText($p, $e); $t = [regex]::Replace($t, '(?m)^' + [regex]::Escape($env:BV_KEY) + '=[^\n]*(\n|$)', ''); [IO.File]::WriteAllText($p, $t, $e)"
+set "_REV_FAILED="
+if errorlevel 1 set "_REV_FAILED=1"
+set "BV_KEY="
+if defined _REV_FAILED exit /b 1
+exit /b 0

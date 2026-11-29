@@ -1,9 +1,8 @@
 /**
  * The publishing policy in scripts/ci/derive-image-tags.sh, executed.
  *
- * The property these tests exist for: a build from `develop` must never be
- * able to publish `:latest`. That used to be guarded in release.yml against a
- * pre-release tag; the tag trigger is gone, the property is not.
+ * The property these tests exist for: a build can never publish `:latest`.
+ * That tag is moved only by promote.yml's re-tag of a tested develop image.
  */
 import { spawnSync } from "child_process";
 import fs from "fs";
@@ -59,30 +58,34 @@ function tagsFor(branch: string, env: Env = {}) {
 }
 
 describe("branch -> tag mapping", () => {
-  it("master publishes the immutable tag and :latest", () => {
-    expect(tagsFor("master").tags).toEqual([`${IMAGE}:2026.9.26-81f8b3a`, `${IMAGE}:latest`]);
+  it("master is not a publishing branch", () => {
+    const r = tagsFor("master");
+    expect(r.code).toBe(1);
+    expect(r.tags).toEqual([]);
+    expect(r.err).toContain("not a publishing branch");
   });
 
   it("develop publishes the immutable tag and :develop", () => {
     expect(tagsFor("develop").tags).toEqual([`${IMAGE}:2026.9.26-81f8b3a`, `${IMAGE}:develop`]);
   });
 
-  it("every publishing branch gets an immutable <calver>-<sha7> tag", () => {
-    for (const branch of ["master", "develop"]) {
-      expect(tagsFor(branch).tags[0]).toBe(`${IMAGE}:2026.9.26-81f8b3a`);
-    }
+  it("develop's immutable tag is <calver>-<sha7>", () => {
+    expect(tagsFor("develop").tags[0]).toBe(`${IMAGE}:2026.9.26-81f8b3a`);
   });
 });
 
-describe("develop can never publish :latest", () => {
-  it("emits no :latest tag", () => {
-    const { tags } = tagsFor("develop");
+describe("a build can never publish :latest", () => {
+  it.each(["master", "develop", "latest", "main", "V1.2"])("%s emits no :latest tag", (branch) => {
+    const { tags } = tagsFor(branch);
     expect(tags).not.toContain(`${IMAGE}:latest`);
     expect(tags.join("\n")).not.toMatch(/:latest$/m);
   });
 
-  it("produces the string 'latest' in exactly one arm of floating_tag_for", () => {
-    expect(sourced(`floating_tag_for master`).out.trim()).toBe("latest");
+  it("floating_tag_for never prints 'latest' for any branch", () => {
+    for (const branch of ["master", "develop", "latest", "main", "V1.2"]) {
+      expect(sourced(`floating_tag_for "${branch}"`).out.trim()).not.toBe("latest");
+    }
+    expect(sourced(`floating_tag_for master`).code).toBe(1);
     expect(sourced(`floating_tag_for develop`).out.trim()).toBe("develop");
   });
 
@@ -129,7 +132,7 @@ describe("the image tag and the version the app reports are one string", () => {
   it("writes full= equal to the immutable tag's version portion", () => {
     const outFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bv-tags-")), "out");
     fs.writeFileSync(outFile, "");
-    const r = run(["master", SHA], { GITHUB_OUTPUT: outFile });
+    const r = run(["develop", SHA], { GITHUB_OUTPUT: outFile });
     expect(r.code).toBe(0);
 
     const written = fs.readFileSync(outFile, "utf8");
@@ -139,7 +142,7 @@ describe("the image tag and the version the app reports are one string", () => {
     // publish.yml passes `full` as the APP_VERSION build-arg AND uses the same
     // derived list as the image tags. Same string, both places.
     expect(written).toContain(`${IMAGE}:${full}`);
-    expect(/^floating=latest$/m.test(written)).toBe(true);
+    expect(/^floating=develop$/m.test(written)).toBe(true);
     expect(/^calver=2026\.9\.26$/m.test(written)).toBe(true);
   });
 

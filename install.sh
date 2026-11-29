@@ -28,13 +28,15 @@ fi
 . ./scripts/setup-token.sh
 # shellcheck source=scripts/encryption-key.sh
 . ./scripts/encryption-key.sh
+# shellcheck source=scripts/image-ref.sh
+. ./scripts/image-ref.sh
 
 # Docker Compose v2.20+ (docker-compose.yml needs it). Exits before anything
 # is written when it is missing or older.
 require_compose
 # docker compose must get the BLACKVAULT_* keys from .env only, never from
 # this shell's environment (a shell variable would override .env).
-unset BLACKVAULT_DATABASE_URL BLACKVAULT_DB_PROVIDER BLACKVAULT_POSTGRES_PASSWORD
+unset BLACKVAULT_DATABASE_URL BLACKVAULT_DB_PROVIDER BLACKVAULT_POSTGRES_PASSWORD BLACKVAULT_IMAGE
 
 # Random hex secret. Never echoed to the terminal.
 generate_password() {
@@ -43,6 +45,27 @@ generate_password() {
   else
     head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'
   fi
+}
+
+# Asks which line a new install follows; prints latest or develop. The
+# questions go to stderr. No answer (stdin closed) takes latest.
+install_line_prompt() {
+  local answer
+  echo "" >&2
+  echo "Which line should BlackVault follow?" >&2
+  echo "  latest  - tested releases (recommended)" >&2
+  echo "  develop - every change, as soon as it is merged" >&2
+  while true; do
+    if ! read -rp "Line [latest]: " answer >&2; then
+      echo "" >&2
+      answer=""
+    fi
+    case "$(printf '%s' "$answer" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+      "" | latest) echo latest; return 0 ;;
+      develop) echo develop; return 0 ;;
+      *) echo "  Please answer latest or develop." >&2 ;;
+    esac
+  done
 }
 
 # ── Check for existing .env (already configured) ─────────────
@@ -64,11 +87,50 @@ if [ -f ".env" ]; then
     if [ "$EXISTING_PROVIDER" != "sqlite" ]; then
       check_postgres_env || true
     fi
+    # The mode recorded in .env is kept: image mode pulls the image .env
+    # names (bv_pull_or_build, scripts/image-ref.sh); absent or build builds.
+    # Both lines are checked before anything is written.
+    env_require_readable BLACKVAULT_SOURCE "Nothing was changed." || exit 1
+    EXISTING_SOURCE=$(env_value BLACKVAULT_SOURCE)
+    if [ "$EXISTING_SOURCE" = "image" ]; then
+      env_require_readable BLACKVAULT_IMAGE "Nothing was changed." || exit 1
+    fi
     # This image refuses to start without the field-encryption key; an
     # existing key is never touched.
     ensure_encryption_key || exit 1
+    EXISTING_IMAGE=$(env_value BLACKVAULT_IMAGE)
+    # Image mode with no BLACKVAULT_IMAGE: the last update built locally
+    # (the image was not published yet), and that build is started as it
+    # is. With no local build to start (a first install that stopped at
+    # "Build locally instead?", or a removed image), the image of the
+    # checked-out commit is pinned and pulled as below, so Compose does
+    # not build one the user did not ask for.
+    if [ "$EXISTING_SOURCE" = "image" ] && [ -z "$EXISTING_IMAGE" ] &&
+      ! docker image inspect "$BV_LOCAL_IMAGE" >/dev/null 2>&1; then
+      if ! { [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; } ||
+        ! EXISTING_IMAGE=$(bv_image_ref "$(git rev-parse HEAD)") || [ -z "$EXISTING_IMAGE" ]; then
+        echo "ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE, there is no local"
+        echo "       build to start, and the image for this checkout could not be worked out."
+        echo "       Nothing was changed."
+        exit 1
+      fi
+      echo "No local build to start: using the published image of this checkout."
+    fi
+    if [ "$EXISTING_SOURCE" = "image" ] && [ -n "$EXISTING_IMAGE" ]; then
+      echo "Image: $EXISTING_IMAGE"
+      bv_pull_or_build "$EXISTING_IMAGE" || exit 1
+      echo "Starting with existing configuration..."
+      BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build
+      if ! bv_record_image "$EXISTING_IMAGE"; then
+        bv_record_image_failed "$EXISTING_IMAGE"
+        exit 1
+      fi
+      exit 0
+    fi
+    # Build mode, or image mode starting its local build: the local build
+    # tag, even when .env still names a published image.
     echo "Starting with existing configuration..."
-    $COMPOSE up -d
+    BLACKVAULT_IMAGE="$BV_LOCAL_IMAGE" $COMPOSE up -d
     exit 0
   fi
 fi
@@ -94,6 +156,63 @@ if [ ! -f ".env" ] && [ -f ".blackvault.env" ]; then
     echo "Update complete. Your data is unchanged."
     exit 0
   fi
+fi
+
+# ── Line and image (new installs) ────────────────────────────
+# A git checkout runs the published image of its own commit: the line picks
+# the branch, the branch's HEAD picks the image. A ZIP install (no .git)
+# builds from source. An install found above kept its mode and has exited.
+# The branch is switched before anything is written. `git switch` replaces
+# this file, but bash keeps running the copy it opened, so the rest of the
+# install is started over from the switched-in install.sh, with the line
+# passed in BLACKVAULT_INSTALL_LINE so it is not asked twice.
+# Two cases stay on the checked-out commit: a detached HEAD (a commit chosen
+# on purpose), and a line whose branch has no scripts/image-ref.sh yet (it
+# predates image installs, so its install.sh would build from source). The
+# line is written to .env either way.
+SOURCE="build"
+LINE=""
+IMAGE_REF=""
+if [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [ -n "${BLACKVAULT_INSTALL_LINE:-}" ]; then
+    LINE="$BLACKVAULT_INSTALL_LINE"
+  else
+    LINE=$(install_line_prompt)
+  fi
+  unset BLACKVAULT_INSTALL_LINE
+  if ! LINE_BRANCH=$(bv_line_branch "$LINE"); then
+    echo "ERROR: unknown line \"$LINE\": use latest or develop. Nothing was changed."
+    exit 1
+  fi
+  CURRENT_BRANCH=$(git symbolic-ref -q --short HEAD || true)
+  if [ -z "$CURRENT_BRANCH" ]; then
+    echo "Note: this checkout is on a detached HEAD; it stays on this commit."
+  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ] && ! bv_branch_ready "$LINE_BRANCH"; then
+    echo "WARNING: the $LINE line is not ready yet: $LINE_BRANCH has no image installs."
+    echo "         Staying on $CURRENT_BRANCH and installing its image."
+  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ]; then
+    if ! git diff --quiet || ! git diff --cached --quiet; then
+      echo "ERROR: this checkout has local changes, so it cannot switch to $LINE_BRANCH."
+      echo "       See them with: git status"
+      echo "       Nothing was changed."
+      exit 1
+    fi
+    if ! git switch -q "$LINE_BRANCH"; then
+      echo "ERROR: could not switch to $LINE_BRANCH (see above). Nothing was changed."
+      exit 1
+    fi
+    echo "Switched to $LINE_BRANCH. Restarting the installer from it..."
+    echo ""
+    BLACKVAULT_INSTALL_LINE="$LINE" exec bash ./install.sh "$@"
+  fi
+  if ! IMAGE_REF=$(bv_image_ref "$(git rev-parse HEAD)") || [ -z "$IMAGE_REF" ]; then
+    echo "ERROR: could not work out the image for this commit. Nothing was changed."
+    exit 1
+  fi
+  SOURCE="image"
+  echo "Line: $LINE. Checkout: ${CURRENT_BRANCH:-detached HEAD}. Image: $IMAGE_REF"
+elif [ -e .git ]; then
+  echo "Note: git was not found, so BlackVault will be built from source."
 fi
 
 # ── Detect data in legacy locations ──────────────────────────
@@ -263,6 +382,13 @@ BLACKVAULT_TRUSTED_PROXIES=$TRUSTED_PROXIES
 BLACKVAULT_DIRECT_ACCESS_INITIAL=$DIRECT_ACCESS_INITIAL
 EOF
   fi
+  # BLACKVAULT_SOURCE absent means build: a ZIP install writes it anyway.
+  if [ "$SOURCE" = "image" ]; then
+    # BLACKVAULT_IMAGE is added once the image has started (bv_record_image).
+    printf 'BLACKVAULT_LINE=%s\nBLACKVAULT_SOURCE=image\n' "$LINE" >> .env
+  else
+    printf 'BLACKVAULT_SOURCE=build\n' >> .env
+  fi
 )
 
 echo "Configuration written to .env"
@@ -277,14 +403,31 @@ fi
 echo ""
 ensure_encryption_key || exit 1
 
-# ── Build and start ───────────────────────────────────────────
+# ── Get the image and start ───────────────────────────────────
+# Image mode: pull the pinned image, or, if it is not there, build it only
+# when the user says so (bv_pull_or_build, scripts/image-ref.sh). .env gets
+# BLACKVAULT_IMAGE only once that image has started.
 echo ""
-echo "Building BlackVault image (this may take a few minutes)..."
-$COMPOSE build
-
-echo ""
-echo "Starting BlackVault..."
-$COMPOSE up -d
+if [ "$SOURCE" = "image" ]; then
+  if ! bv_pull_or_build "$IMAGE_REF"; then
+    exit 1
+  fi
+  echo ""
+  echo "Starting BlackVault..."
+  BLACKVAULT_IMAGE="$BV_UP_IMAGE" $COMPOSE up -d --no-build
+  # A failed write is reported; the install goes on to the health wait and
+  # the summary, then exits 1 at the end.
+  if ! bv_record_image "$IMAGE_REF"; then
+    ENV_WRITE_FAILED=1
+    bv_record_image_failed "$IMAGE_REF"
+  fi
+else
+  echo "Building BlackVault image (this may take a few minutes)..."
+  $COMPOSE build
+  echo ""
+  echo "Starting BlackVault..."
+  $COMPOSE up -d
+fi
 
 echo ""
 echo "Waiting for health check..."
@@ -330,7 +473,12 @@ show_setup_token "$PUBLIC_URL"
 # A container that is unhealthy, keeps restarting, has exited or is not there
 # is a failed install for whoever started this script (another script, a
 # provisioning tool). One that is still starting when the wait ran out is not:
-# a slow first start can still come up.
+# a slow first start can still come up. A .env that could not be written
+# after the start (see above) fails the install too.
 if start_failed; then
+  exit 1
+fi
+if [ -n "${ENV_WRITE_FAILED:-}" ]; then
+  echo "ERROR: BlackVault was started, but .env could not be written (see above)."
   exit 1
 fi

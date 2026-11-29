@@ -71,3 +71,5 @@ node_modules/
 !/secrets/.gitignore
 # Plaintext database snapshots written by update.sh / update.bat.
 /backups/
+# One line per completed update, written by update.sh / update.bat.
+/update-history.log

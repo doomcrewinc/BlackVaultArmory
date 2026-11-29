@@ -74,6 +74,27 @@ describe("set_env_value", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("PORT=3000\nBLACKVAULT_TRUSTED_PROXIES=a&b|c\n");
   });
 
+  it("a failed write of the new line leaves the file as it was (one write, from a finished temp file) and returns non-zero", () => {
+    const file = path.join(dir, ".env");
+    const original = "PORT=3000\nBLACKVAULT_PUBLIC_URL=https://old.example.com\n";
+    fs.writeFileSync(file, original);
+    // printf stands for the write of the new line; failing it simulates a full disk.
+    const r = bash('printf() { return 1; }; set_env_value "$1" BLACKVAULT_PUBLIC_URL "https://new.example.com"', "", [file]);
+    expect(r.code).not.toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+    expect(fs.readdirSync(dir).sort()).toEqual([".env", ".env.bak"]);
+  });
+
+  it("returns non-zero when the file cannot be written", () => {
+    const file = path.join(dir, ".env");
+    fs.writeFileSync(file, "PORT=3000\n");
+    fs.chmodSync(file, 0o444);
+    expect(bash('set_env_value "$1" BLACKVAULT_PUBLIC_URL "https://v.example.com"', "", [file]).code).not.toBe(0);
+    expect(bash('remove_env_value "$1" PORT', "", [file]).code).not.toBe(0);
+    fs.chmodSync(file, 0o644);
+    expect(fs.readFileSync(file, "utf8")).toBe("PORT=3000\n");
+  });
+
   it("does not touch a key that merely starts with the same text", () => {
     const file = path.join(dir, ".env");
     fs.writeFileSync(file, "BLACKVAULT_PUBLIC_URL_OLD=x\n");

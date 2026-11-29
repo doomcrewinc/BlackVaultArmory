@@ -13,16 +13,21 @@
 # subject or a branch name, both of which are attacker-influenced — is ever
 # interpolated into script text.
 #
-#   PROMOTE_MODE   dry-run | promote
+#   PROMOTE_MODE   dry-run | promote | nothing
 #   SOURCE_BRANCH  develop
 #   TARGET_BRANCH  master
 #   BASE_SHA       where master is now
 #   HEAD_SHA       the commit being promoted
 #   AHEAD          how many commits that is
-#   VERSION        <calver>-<sha7>, from derive-image-tags.sh
-#   TAGS           the image tags, one per line, from the same script
+#   VERSION        <calver>-<sha7> of that commit (bv_image_tag)
+#   IMAGE_REF      its published image, <repo>:<calver>-<sha7> (bv_image_ref)
+#   IMAGE_DIGEST   the manifest digest the gate checked (bv_image_published)
+#   UPGRADE_FROM   the tag the upgrade test starts from; empty = current master
 #   CI_RUN_URL / CI_RUN_NUMBER / CI_CONCLUSION   from check-ci-green.sh
 #   PROMOTE_REPO   owner/name, for links
+#
+# In nothing mode only the headline and the commit are printed: there is no
+# promotion to describe.
 #
 set -euo pipefail
 
@@ -33,7 +38,9 @@ set -euo pipefail
 : "${HEAD_SHA:=}"
 : "${AHEAD:=0}"
 : "${VERSION:=}"
-: "${TAGS:=}"
+: "${IMAGE_REF:=}"
+: "${IMAGE_DIGEST:=}"
+: "${UPGRADE_FROM:=}"
 : "${CI_RUN_URL:=}"
 : "${CI_RUN_NUMBER:=}"
 : "${CI_CONCLUSION:=}"
@@ -46,6 +53,13 @@ subject_of() {
 main() {
   local head7="${HEAD_SHA:0:7}" base7="${BASE_SHA:0:7}" subject
 
+  if [ "$PROMOTE_MODE" = "nothing" ]; then
+    echo "## Promote — nothing to promote"
+    echo ""
+    echo "\`$TARGET_BRANCH\` already contains \`$head7\`. Nothing was pushed and nothing was re-tagged."
+    return 0
+  fi
+
   if [ "$PROMOTE_MODE" = "dry-run" ]; then
     echo "## Promote — DRY RUN"
     echo ""
@@ -53,8 +67,13 @@ main() {
   else
     echo "## Promote — $SOURCE_BRANCH → $TARGET_BRANCH"
     echo ""
-    echo "Fast-forwarded \`$TARGET_BRANCH\` from \`$base7\` to \`$head7\`."
+    # Written before the push; the promote job reports when it happened.
+    echo "Will fast-forward \`$TARGET_BRANCH\` from \`$base7\` to \`$head7\`."
   fi
+  echo ""
+  # Written before the install tests run: the report job's Result section,
+  # at the end of the summary, says what the run did.
+  echo "The install and upgrade tests run after this is written; the **Result** at the end of this summary says what the run did."
   echo ""
 
   subject="$(subject_of "$HEAD_SHA")"
@@ -63,7 +82,13 @@ main() {
   echo "|---|---|"
   echo "| Commit | \`$head7\` ${subject:-—} |"
   echo "| Version | \`${VERSION:-—}\` |"
+  echo "| Digest | \`${IMAGE_DIGEST:-—}\` |"
   echo "| Commits promoted | $AHEAD (\`$base7\` → \`$head7\`) |"
+  if [ -n "$UPGRADE_FROM" ]; then
+    echo "| Upgrade test from | \`$UPGRADE_FROM\` |"
+  else
+    echo "| Upgrade test from | current \`$TARGET_BRANCH\` |"
+  fi
   if [ -n "$CI_RUN_URL" ]; then
     echo "| CI on this exact commit | [run #$CI_RUN_NUMBER — $CI_CONCLUSION]($CI_RUN_URL) |"
   else
@@ -71,21 +96,20 @@ main() {
   fi
   echo ""
 
-  echo "### Images this will publish"
+  echo "### Image"
   echo ""
-  if [ -n "$TAGS" ]; then
-    # publish.yml is what actually pushes these: the fast-forward above lands on
-    # $TARGET_BRANCH, that push triggers it, and it derives this same list from
-    # the same script. Nothing here talks to a registry.
-    while IFS= read -r tag; do
-      [ -n "$tag" ] || continue
-      echo "- \`$tag\`"
-    done <<<"$TAGS"
+  if [ -n "$IMAGE_REF" ]; then
+    echo "\`$IMAGE_REF\` is published for both architectures."
+    echo ""
+    # The re-tag job runs scripts/ci/promote-retag.sh; nothing is rebuilt.
+    if [ "$PROMOTE_MODE" = "dry-run" ]; then
+      echo "A real run would re-tag that manifest as \`latest\`, by digest, after the fast-forward."
+    else
+      echo "The re-tag job re-tags that manifest as \`latest\`, by digest, after the fast-forward."
+    fi
   else
-    echo "- _(none derived)_"
+    echo "_(no image)_"
   fi
-  echo ""
-  echo "Pushed by the **Publish image** workflow, which this fast-forward triggers."
   echo ""
 
   echo "### Commits"

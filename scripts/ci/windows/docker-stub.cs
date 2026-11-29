@@ -148,6 +148,15 @@
 // environment for that one call — proof the uploads-snapshot marker reaches
 // the container's environment, without disturbing the "compose up -d" line
 // itself (several existing scenarios match it with EXACT equality).
+//
+// Image installs: `compose up`, `compose pull` and `compose build` also
+// append "ENV BLACKVAULT_IMAGE=[<value>]" on a line of their own: the image
+// install.bat / update.bat handed that one call through their environment.
+//   BV_STUB_LOCK_ENV_ON_UP   "1" makes `compose up` mark .env (in the current
+//                            folder) read-only, so the scripts' write of
+//                            BLACKVAULT_IMAGE after the start fails.
+//   BV_STUB_NO_LOCAL_IMAGE   "1" makes `docker image inspect` exit 1 (no such
+//                            image), as when blackvault:local was never built.
 
 using System;
 using System.IO;
@@ -176,15 +185,40 @@ internal static class DockerStub
                 string uploadsMarker = Environment.GetEnvironmentVariable("BLACKVAULT_UPLOADS_SNAPSHOT") ?? "";
                 File.AppendAllText(log, "ENV BLACKVAULT_UPLOADS_SNAPSHOT=[" + uploadsMarker + "]" + Environment.NewLine);
             }
+
+            if (args.Length > 1 &&
+                string.Equals(args[0], "compose", StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(args[1], "up", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(args[1], "pull", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(args[1], "build", StringComparison.OrdinalIgnoreCase)))
+            {
+                string image = Environment.GetEnvironmentVariable("BLACKVAULT_IMAGE") ?? "";
+                File.AppendAllText(log, "ENV BLACKVAULT_IMAGE=[" + image + "]" + Environment.NewLine);
+            }
         }
 
         if (args.Length == 0 || !string.Equals(args[0], "compose", StringComparison.OrdinalIgnoreCase))
         {
+            if (args.Length > 1 &&
+                string.Equals(args[0], "image", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(args[1], "inspect", StringComparison.OrdinalIgnoreCase) &&
+                Environment.GetEnvironmentVariable("BV_STUB_NO_LOCAL_IMAGE") == "1")
+            {
+                Console.Error.WriteLine("Error: No such image: " + (args.Length > 2 ? args[2] : ""));
+                return 1;
+            }
             Console.WriteLine("[stub] docker " + joined);
             return 0;
         }
 
         string sub = args.Length > 1 ? args[1] : "";
+
+        if (string.Equals(sub, "up", StringComparison.OrdinalIgnoreCase) &&
+            Environment.GetEnvironmentVariable("BV_STUB_LOCK_ENV_ON_UP") == "1" &&
+            File.Exists(".env"))
+        {
+            File.SetAttributes(".env", File.GetAttributes(".env") | FileAttributes.ReadOnly);
+        }
 
         if (string.Equals(sub, "version", StringComparison.OrdinalIgnoreCase))
         {

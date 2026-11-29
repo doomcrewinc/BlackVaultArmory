@@ -1,14 +1,36 @@
 name: Promote
 
-# The release ceremony, in one button. There is no tag.
+# The release ceremony, in one button. There is no tag and no build.
 #
-#   develop --(fast-forward)--> master --(push event)--> publish.yml --> :latest
+#   develop commit --(fast-forward)--> master
+#   <image>:<calver>-<sha7> --(re-tag by digest)--> <image>:latest
 #
-# That is the whole of it. This workflow does exactly one thing — move master
-# to develop's commit — and every other step here exists to REFUSE to do it.
-# Publishing is not this workflow's job: publish.yml already runs on a push to
-# master, derives the tags from the same scripts/ci/derive-image-tags.sh, and
-# pushes the multi-arch manifest.
+# publish.yml has already built and pushed <calver>-<sha7> for every develop
+# commit. This workflow moves master to one of those commits and points
+# :latest at the manifest digest the gate checked, so the latest line runs
+# exactly the bytes that were checked. Every other step here exists to REFUSE
+# to do that.
+#
+#   gate          fetch; master must fast-forward to the commit; CI green on
+#                 that exact commit; its image published with both
+#                 architectures, and that manifest's digest recorded (output
+#                 image_digest); an upgrade_from start point published and
+#                 behind the commit
+#   install-test  four legs, fresh and upgrade on SQLite and PostgreSQL: the
+#                 image installed and upgraded to as a person would, then
+#                 checked (scripts/ci/promote-install-test.sh)
+#   promote       fast-forward master (skipped on a dry run)
+#   retag         point :latest at image_digest (scripts/ci/promote-retag.sh),
+#                 refusing if the pinned tag has been re-pushed since the gate
+#   report        always runs; the summary's final word, from every job's
+#                 result (an inline step: the job has no scope to check out)
+#
+# A job that comes between gate and promote lists gate in its `needs:` and is
+# added to promote's `needs:`; promote then runs only when it succeeded.
+#
+# "Nothing to promote" (master already is, or already contains, the commit)
+# ends the gate job green with a summary that says so; install-test, promote
+# and retag are skipped.
 #
 # WHAT THIS WORKFLOW DELIBERATELY DOES NOT DO
 #
@@ -19,55 +41,57 @@ name: Promote
 # first image exists. Once public it stays public, so later pushes need
 # nothing. A step that pretended to do this would only be a step that lies.
 #
-# WHY NOT A MATRIX
-#
-# A matrix runs the SAME job over parallel variations — ci.yml uses one
-# correctly, for the two timezone legs, where both must report and neither
-# depends on the other. A promotion is one sequential operation behind a gate:
-# check, then push, in that order, once. A matrix of one leg is a matrix in
-# name only, and a matrix of several would mean several things racing to move
-# the same branch.
+# It does not build. A rebuild of the same commit is a different image from
+# the one CI and the promotion gates looked at; a re-tag by digest is not.
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Dry run — report what would be promoted and merge nothing"
+        description: "Dry run — run every gate, report what would be promoted, push nothing"
         type: boolean
-        default: false
+        default: true
+      target:
+        description: "Commit on develop to promote (full or short sha). Empty = develop's head"
+        type: string
+        default: ""
+      upgrade_from:
+        description: "Image tag the upgrade test starts from (<calver>-<sha7>). Empty = current master"
+        type: string
+        default: ""
 
 # Deliberately NOT cancel-in-progress, and deliberately NOT keyed on the ref.
 #
-# Not keyed on the ref, because this workflow always promotes develop to
-# master no matter which branch it was dispatched from. A ref-keyed group would
-# let two dispatches from two branches move the same branch at the same time,
-# which is the one thing a concurrency group here is for.
+# Not keyed on the ref, because this workflow always promotes onto master no
+# matter which branch it was dispatched from. A ref-keyed group would let two
+# dispatches from two branches move the same branch at the same time, which is
+# the one thing a concurrency group here is for.
 #
 # Not cancelling, because a second click must QUEUE, not pre-empt. The queued
 # run then re-reads master and develop from the remote and re-runs every gate,
-# so it either finds nothing to promote (exit 2, a plain no-op) or promotes
-# genuinely newer commits. Cancelling the first run instead would abort it
-# somewhere between its gates and its push, with no way to know from the
+# so it either finds nothing to promote (a green no-op) or promotes genuinely
+# newer commits. Cancelling the first run instead would abort it somewhere
+# between its gates, its push and its re-tag, with no way to know from the
 # outside which side of the push it died on.
 #
 # This group is distinct from publish.yml's, which is
 # "${{ github.workflow }}-${{ github.ref }}". Promoting therefore never queues
-# behind, or cancels, an in-flight image push — including the one it is about
-# to cause.
+# behind, or cancels, an in-flight image push.
 concurrency:
   group: promote-master
   cancel-in-progress: false
 
-# Deny by default; the single job below opts in to exactly what it needs.
+# Deny by default; each job below opts in to exactly what it needs.
 permissions: {}
 
 jobs:
-  promote:
-    name: Fast-forward master to develop
+  gate:
+    name: Refuse unless the commit is promotable
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     permissions:
-      # The one scope that does real work: `git push` moving refs/heads/master.
-      contents: write
+      # Read-only: checkout and the fetch below.
+      contents: read
       # Read-only, and needed for the CI gate. check-ci-green.sh asks the
       # Actions API for the CI runs of the exact commit being promoted, and
       # "list workflow runs" requires the actions scope — contents: read is not
@@ -75,10 +99,23 @@ jobs:
       # or re-runs a workflow, so `read` is the whole ask.
       actions: read
 
+    outputs:
+      # "true" when there is nothing to promote; every later job checks it.
+      nothing: ${{ steps.ancestry.outputs.nothing }}
+      base_sha: ${{ steps.ancestry.outputs.base_sha }}
+      target_sha: ${{ steps.ancestry.outputs.head_sha }}
+      version: ${{ steps.image.outputs.version }}
+      image_ref: ${{ steps.image.outputs.ref }}
+      # sha256:<64 hex> of the manifest list gate 3 checked. Later jobs use
+      # this digest, not the tag: the tag can be re-pushed, the digest cannot.
+      image_digest: ${{ steps.image.outputs.digest }}
+      upgrade_from: ${{ steps.inputs.outputs.upgrade_from }}
+
     env:
-      # The promotion is hard-coded, not an input. An input would make "which
-      # branch becomes :latest" a thing a dispatcher chooses, and the answer
-      # must be the same every time.
+      # The branches are hard-coded, not inputs. An input would make "which
+      # branch becomes the latest line" a thing a dispatcher chooses, and the
+      # answer must be the same every time. The `target` input only picks a
+      # commit ON develop.
       SOURCE_BRANCH: develop
       TARGET_BRANCH: master
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,21 +125,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The full history. merge-base --is-ancestor and the CalVer lookup in
-          # derive-image-tags.sh (which reads the COMMIT date) both need real
+          # scripts/image-ref.sh (which reads the COMMIT date) both need real
           # objects, and a shallow clone answers "not an ancestor" for commits
           # it simply does not have — a false divergence report.
           fetch-depth: 0
-          # Stated, not defaulted, because it is the opposite of what every
-          # other workflow in this repository does.
-          #
-          # This job's entire purpose is to push, so it keeps the credential
-          # actions/checkout writes into .git/config. The reason the other
-          # workflows drop it is `npm ci` running arbitrary postinstall scripts
-          # next to a readable token. This job installs nothing, builds
-          # nothing, and runs no code from the dependency tree: it runs three
-          # first-party shell scripts, jq, gh and git. Keep it that way — the
-          # moment this job needs node_modules, this line has to be
-          # reconsidered.
+          # Kept so the explicit fetch below works however the repository's
+          # visibility is set. This job's token is read-only (contents: read,
+          # actions: read) and is already in GH_TOKEN for gh; the job installs
+          # nothing and runs only first-party shell scripts, jq, curl, gh and
+          # git.
           persist-credentials: true
 
       # Explicit, rather than trusting whatever refspec actions/checkout used.
@@ -115,45 +146,142 @@ jobs:
             "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}" \
             "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}"
 
-      # GATE 1 — master must fast-forward.
-      #
-      # Exit 1 = diverged (the script names the offending commits), exit 2 =
-      # nothing to promote. Both stop the run before anything is pushed.
-      - name: Refuse unless master fast-forwards to develop
-        id: ancestry
-        run: bash scripts/ci/check-promote-ancestry.sh "origin/${TARGET_BRANCH}" "origin/${SOURCE_BRANCH}"
+      # Inputs are dispatcher-typed text. They reach the shell through env:,
+      # never interpolated into the script, and the value itself is not echoed
+      # back: a `::` line in a log is a workflow command.
+      - name: Check the inputs
+        id: inputs
+        env:
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        run: |
+          set -euo pipefail
+          . scripts/image-ref.sh
+          if [ -n "$UPGRADE_FROM" ] && ! bv_is_image_tag "$UPGRADE_FROM"; then
+            echo "::error::upgrade_from must be empty or a <calver>-<sha7> image tag, such as 2026.9.26-81f8b3a"
+            exit 1
+          fi
+          echo "upgrade_from=$UPGRADE_FROM" >>"$GITHUB_OUTPUT"
 
-      # The SAME script publish.yml uses, given the branch this promotion lands
-      # on. Reusing it is the point: the tags reported here are the tags that
-      # will exist, because the same code derives both. Re-deriving the rule in
-      # this file would create two places for it to be wrong.
+      # GATE 1 — master must fast-forward to the commit.
+      #
+      # The script checks the `target` input: empty is develop's head; anything
+      # else must be 7-40 hex digits naming a commit on develop. Exit 1 =
+      # diverged, or not on develop (the script names the offending commits);
+      # exit 3 = bad input. Exit 0 with nothing=true = nothing to promote, and
+      # the gates below are skipped.
+      - name: Refuse unless master fast-forwards to the commit
+        id: ancestry
+        env:
+          TARGET: ${{ inputs.target }}
+        run: bash scripts/ci/check-promote-ancestry.sh "origin/${TARGET_BRANCH}" "origin/${SOURCE_BRANCH}" "${TARGET}"
+
+      # GATE 2 — CI must be green on the EXACT commit, not merely on develop.
       #
       # The sha comes from the previous step's output — a 40-hex string this
       # repository's own script produced — and it still travels through env:,
       # because "it is probably safe to interpolate" is how the habit erodes.
-      - name: Derive the tags this promotion will publish
-        id: ver
-        env:
-          HEAD_SHA: ${{ steps.ancestry.outputs.head_sha }}
-        run: bash scripts/ci/derive-image-tags.sh "${TARGET_BRANCH}" "${HEAD_SHA}"
-
-      # GATE 2 — CI must be green on the EXACT commit, not merely on develop.
       - name: Refuse unless CI passed on this exact commit
         id: ci
+        if: steps.ancestry.outputs.nothing != 'true'
         env:
           HEAD_SHA: ${{ steps.ancestry.outputs.head_sha }}
         run: bash scripts/ci/check-ci-green.sh "${SOURCE_BRANCH}" "${HEAD_SHA}"
 
-      # Written BEFORE the push, so a run that fails at the push step still
-      # says what it was trying to do.
+      # GATE 3 — the commit's pinned image must be on the registry, as a
+      # manifest list with linux/amd64 and linux/arm64. The ref comes from
+      # bv_image_ref, the function installs use to pick the image they pull,
+      # so the image checked here is the image an install on this commit runs.
+      # "Cannot tell" (registry error) refuses too. The digest of the manifest
+      # list it checked becomes the image_digest output.
+      - name: Refuse unless the commit's image is published
+        id: image
+        if: steps.ancestry.outputs.nothing != 'true'
+        env:
+          HEAD_SHA: ${{ steps.ancestry.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          . scripts/image-ref.sh
+          ref="$(bv_image_ref "$HEAD_SHA")"
+          version="$(bv_image_tag "$HEAD_SHA")"
+          rc=0
+          bv_image_published "$ref" || rc=$?
+          case "$rc" in
+            0) echo "$ref is published (linux/amd64 and linux/arm64)" ;;
+            1)
+              echo "::error::refusing to promote: $ref is not published with both architectures. Check the Publish image run for ${HEAD_SHA:0:7}, re-run it if it was skipped, and try again."
+              exit 1
+              ;;
+            *)
+              echo "::error::refusing to promote: could not check the registry for $ref (see above)."
+              exit 1
+              ;;
+          esac
+          if ! [[ "${BV_IMAGE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::refusing to promote: no usable digest was recorded for $ref."
+            exit 1
+          fi
+          echo "$ref is $BV_IMAGE_DIGEST"
+          {
+            echo "ref=$ref"
+            echo "version=$version"
+            echo "digest=$BV_IMAGE_DIGEST"
+          } >>"$GITHUB_OUTPUT"
+
+      # GATE 4 — the upgrade test's start point, when upgrade_from names one.
+      # The upgrade legs install that version's image and then git-pull to the
+      # commit, so, before any leg starts: the tag must be published (exit 0
+      # only; "cannot tell" refuses too), its sha7 must name one commit here
+      # whose own tag it is, and that commit must come before the target.
+      - name: Refuse unless the upgrade start point is usable
+        if: steps.ancestry.outputs.nothing != 'true' && steps.inputs.outputs.upgrade_from != ''
+        env:
+          UPGRADE_FROM: ${{ steps.inputs.outputs.upgrade_from }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          HEAD_SHA: ${{ steps.ancestry.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          . scripts/image-ref.sh
+          # Checked in "Check the inputs": a <calver>-<sha7> tag, safe to print.
+          from_ref="${IMAGE_REF%:*}:${UPGRADE_FROM}"
+          rc=0
+          bv_image_published "$from_ref" || rc=$?
+          case "$rc" in
+            0) echo "$from_ref is published (linux/amd64 and linux/arm64)" ;;
+            1)
+              echo "::error::refusing to promote: the upgrade start point $from_ref is not published with both architectures."
+              exit 1
+              ;;
+            *)
+              echo "::error::refusing to promote: could not check the registry for $from_ref (see above)."
+              exit 1
+              ;;
+          esac
+          if ! from_sha="$(git rev-parse -q --verify "${UPGRADE_FROM##*-}^{commit}")"; then
+            echo "::error::refusing to promote: ${UPGRADE_FROM##*-} does not name exactly one commit in this repository."
+            exit 1
+          fi
+          if [ "$(bv_image_tag "$from_sha")" != "$UPGRADE_FROM" ]; then
+            echo "::error::refusing to promote: $UPGRADE_FROM is not the tag of ${from_sha:0:7} ($(bv_image_tag "$from_sha"))."
+            exit 1
+          fi
+          if [ "$from_sha" = "$HEAD_SHA" ] || ! git merge-base --is-ancestor "$from_sha" "$HEAD_SHA"; then
+            echo "::error::refusing to promote: the upgrade start point ${from_sha:0:7} is not an earlier commit of ${HEAD_SHA:0:7}."
+            exit 1
+          fi
+          echo "the upgrade test starts at ${from_sha:0:7} ($UPGRADE_FROM)"
+
+      # Written BEFORE anything is pushed, so a run that fails later still says
+      # what it was trying to do.
       - name: Report what is being promoted
         env:
-          PROMOTE_MODE: ${{ inputs.dry_run && 'dry-run' || 'promote' }}
+          PROMOTE_MODE: ${{ steps.ancestry.outputs.nothing == 'true' && 'nothing' || (inputs.dry_run && 'dry-run' || 'promote') }}
           BASE_SHA: ${{ steps.ancestry.outputs.base_sha }}
           HEAD_SHA: ${{ steps.ancestry.outputs.head_sha }}
           AHEAD: ${{ steps.ancestry.outputs.ahead }}
-          VERSION: ${{ steps.ver.outputs.full }}
-          TAGS: ${{ steps.ver.outputs.tags }}
+          VERSION: ${{ steps.image.outputs.version }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          UPGRADE_FROM: ${{ steps.inputs.outputs.upgrade_from }}
           CI_RUN_URL: ${{ steps.ci.outputs.run_url }}
           CI_RUN_NUMBER: ${{ steps.ci.outputs.run_number }}
           CI_CONCLUSION: ${{ steps.ci.outputs.conclusion }}
@@ -165,25 +293,240 @@ jobs:
           set -euo pipefail
           bash scripts/ci/promote-summary.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Dry run — stopping here
-        if: ${{ inputs.dry_run }}
+      - name: Dry run — nothing will be pushed
+        if: inputs.dry_run && steps.ancestry.outputs.nothing != 'true'
         run: |
-          echo "::notice::Dry run: every gate passed and nothing was pushed."
+          echo "::notice::Dry run: the gates passed; the install and upgrade tests run next, and the report job says whether this would promote. master will not be moved and latest will not be re-tagged."
+
+  install-test:
+    name: Install test (${{ matrix.mode }}, ${{ matrix.db }})
+    needs: [gate]
+    if: needs.gate.outputs.nothing != 'true'
+    # amd64 only (spec): ubuntu-latest is an x86_64 runner. arm64 is the same
+    # source, and publish.yml builds and pushes that architecture itself.
+    runs-on: ubuntu-latest
+    # Per leg: an upgrade installs, and may build, the start point and then
+    # updates, so it gets longer than a fresh install. The step timeouts in
+    # promote-install-test.sh add up to less than these, so a step that
+    # hangs is stopped by the script, which still prints the app's log.
+    timeout-minutes: ${{ matrix.timeout }}
+
+    permissions:
+      # Read-only: the checkout. The legs pull the image anonymously, as an
+      # install does, and push nothing anywhere.
+      contents: read
+
+    strategy:
+      # Every leg runs to the end, so one failed leg does not hide what the
+      # others would have found.
+      fail-fast: false
+      matrix:
+        mode: [fresh, upgrade]
+        db: [sqlite, postgres]
+        include:
+          - mode: fresh
+            timeout: 30
+          - mode: upgrade
+            timeout: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every branch's full history: the target commit, the upgrade start
+          # point (origin/master, or upgrade_from's commit on develop) and
+          # their dates (the CalVer of a tag) must be real objects here.
+          fetch-depth: 0
+          # The legs run the installer, Docker and the app; no token stays in
+          # .git/config next to them.
+          persist-credentials: false
+
+      # Every value comes from the gate's outputs (checked there), through
+      # env:, never interpolated into the script.
+      - name: Install and check the exact image
+        env:
+          MODE: ${{ matrix.mode }}
+          DB: ${{ matrix.db }}
+          TARGET_SHA: ${{ needs.gate.outputs.target_sha }}
+          IMAGE_REF: ${{ needs.gate.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.gate.outputs.image_digest }}
+          UPGRADE_FROM: ${{ needs.gate.outputs.upgrade_from }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "upgrade" ] && [ -n "$UPGRADE_FROM" ]; then
+            bash scripts/ci/promote-install-test.sh "$MODE" "$DB" "$TARGET_SHA" "$IMAGE_REF" "$UPGRADE_FROM"
+          else
+            bash scripts/ci/promote-install-test.sh "$MODE" "$DB" "$TARGET_SHA" "$IMAGE_REF"
+          fi
+
+  promote:
+    name: Fast-forward master
+    needs: [gate, install-test]
+    if: needs.gate.outputs.nothing != 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      # The one scope that does real work: `git push` moving refs/heads/master.
+      contents: write
+
+    env:
+      TARGET_BRANCH: master
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The full history, so the commit being pushed is a local object and
+          # the push is not refused as a shallow update.
+          fetch-depth: 0
+          # Stated, not defaulted, because it is the opposite of what every
+          # other workflow in this repository does.
+          #
+          # This job's entire purpose is to push, so it keeps the credential
+          # actions/checkout writes into .git/config. The reason the other
+          # workflows drop it is `npm ci` running arbitrary postinstall scripts
+          # next to a readable token. This job installs nothing, builds
+          # nothing, and runs no code from the dependency tree: it runs git.
+          # Keep it that way — the moment this job needs node_modules, this
+          # line has to be reconsidered.
+          persist-credentials: true
 
       # The promotion itself. One command, and no --force on it anywhere.
       #
-      # This is a FAST-FORWARD, so master ends up at develop's commit exactly —
-      # no merge commit, and the sha publish.yml sees is the sha CI passed on
-      # and the sha in the image tag. If master moved between gate 1 and here,
-      # the server refuses this push as non-fast-forward and the run fails with
-      # git's own message. That race is why no --force-with-lease is used
-      # either: a lease would let the push win a race it should lose.
+      # This is a FAST-FORWARD to the sha the gate checked, so master ends up
+      # at that commit exactly — no merge commit, and the sha on master is the
+      # sha CI passed on and the sha in the image tag. If master moved since
+      # the gate, the server refuses this push as non-fast-forward and the run
+      # fails with git's own message. That race is why no --force-with-lease is
+      # used either: a lease would let the push win a race it should lose.
       - name: Fast-forward master
-        if: ${{ !inputs.dry_run }}
         env:
-          HEAD_SHA: ${{ steps.ancestry.outputs.head_sha }}
-          VERSION: ${{ steps.ver.outputs.full }}
+          TARGET_SHA: ${{ needs.gate.outputs.target_sha }}
         run: |
           set -euo pipefail
-          git push origin "${HEAD_SHA}:refs/heads/${TARGET_BRANCH}"
-          echo "::notice::${TARGET_BRANCH} is now ${HEAD_SHA}. Publish image will push ${VERSION}."
+          git push origin "${TARGET_SHA}:refs/heads/${TARGET_BRANCH}"
+          echo "::notice::${TARGET_BRANCH} is now ${TARGET_SHA}."
+          echo "- \`${TARGET_BRANCH}\` is now \`${TARGET_SHA:0:7}\`." >>"$GITHUB_STEP_SUMMARY"
+
+  retag:
+    name: Re-tag the image as latest
+    needs: [gate, promote]
+    # The same condition as promote, stated again rather than inherited from
+    # the needs chain, so an always() added later cannot re-tag on a dry run.
+    if: needs.gate.outputs.nothing != 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: read
+      # The only write scope this job has, and the only one it needs.
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes to git, and this job holds a token that can
+          # write packages. Keep it out of .git/config.
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The token reaches docker on standard input, never on its command line.
+      - name: Log in to GitHub Container Registry
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+
+      # master already points at the commit. If this step fails, re-running
+      # this job alone repeats the re-tag; it changes nothing else. It refuses
+      # when the pinned tag no longer names the digest the gate checked.
+      - name: Point latest at the digest the gate checked
+        id: retag
+        env:
+          IMAGE_REF: ${{ needs.gate.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.gate.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/promote-retag.sh "${IMAGE_REF}" "${IMAGE_DIGEST}"
+
+      - name: Report the re-tag
+        env:
+          IMAGE_REF: ${{ needs.gate.outputs.image_ref }}
+          DIGEST: ${{ needs.gate.outputs.image_digest }}
+        run: |
+          echo "- \`latest\` is now \`${DIGEST}\`, the manifest of \`${IMAGE_REF}\`." >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of the registry
+        if: always()
+        run: docker logout ghcr.io
+
+  report:
+    name: Report the result
+    needs: [gate, install-test, promote, retag]
+    # Always, so a run that stopped anywhere still ends with what it did. The
+    # gate's summary is written before the tests and the push and can only
+    # say what the run would do; this is the final word, so a dry run whose
+    # test failed does not read as "would promote". It checks nothing out and
+    # holds no token scope: it only writes the run summary, and exits 0 (the
+    # other jobs' results already decide the run's).
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Write the result
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          NOTHING: ${{ needs.gate.outputs.nothing }}
+          GATE: ${{ needs.gate.result }}
+          TESTS: ${{ needs.install-test.result }}
+          PROMOTE: ${{ needs.promote.result }}
+          RETAG: ${{ needs.retag.result }}
+          TARGET_SHA: ${{ needs.gate.outputs.target_sha }}
+          IMAGE_REF: ${{ needs.gate.outputs.image_ref }}
+        run: |
+          set -euo pipefail
+          # what RESULT: a job result as words.
+          what() {
+            case "$1" in
+              failure) echo "failed" ;;
+              cancelled) echo "was cancelled" ;;
+              skipped) echo "did not run" ;;
+              *) echo "ended '${1:-without a result}'" ;;
+            esac
+          }
+          sha7="${TARGET_SHA:0:7}"
+          if [ "$GATE" != "success" ]; then
+            verdict="**Not promoted.** The gate $(what "$GATE"). Nothing was pushed and nothing was re-tagged."
+          elif [ "$NOTHING" = "true" ]; then
+            verdict="**Nothing to promote.** master already contains the commit. Nothing was pushed and nothing was re-tagged."
+          elif [ "$TESTS" != "success" ] && [ "$DRY_RUN" = "true" ]; then
+            verdict="**Dry run: this would NOT promote.** The install and upgrade tests: $(what "$TESTS"). Nothing was pushed."
+          elif [ "$TESTS" != "success" ]; then
+            verdict="**Not promoted.** The install and upgrade tests: $(what "$TESTS"). master was not moved and latest was not re-tagged."
+          elif [ "$DRY_RUN" = "true" ]; then
+            verdict="**Dry run: every gate and all four install and upgrade tests passed.** A real run would fast-forward master to \`$sha7\` and re-tag \`$IMAGE_REF\` as \`latest\`. Nothing was pushed."
+          elif [ "$PROMOTE" != "success" ]; then
+            verdict="**Not promoted.** The fast-forward of master $(what "$PROMOTE"). latest was not re-tagged."
+          elif [ "$RETAG" != "success" ]; then
+            verdict="**Half done.** master is now \`$sha7\`, but latest was NOT re-tagged (the re-tag $(what "$RETAG")). Re-run the re-tag job."
+          else
+            verdict="**Promoted.** master is \`$sha7\` and latest is the manifest of \`$IMAGE_REF\`."
+          fi
+          {
+            echo ""
+            echo "### Result"
+            echo ""
+            echo "$verdict"
+            echo ""
+            echo "| Job | Result |"
+            echo "|---|---|"
+            echo "| Gate | ${GATE:-—} |"
+            echo "| Install and upgrade tests | ${TESTS:-—} |"
+            echo "| Fast-forward | ${PROMOTE:-—} |"
+            echo "| Re-tag | ${RETAG:-—} |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
