@@ -71,6 +71,10 @@ main() {
     echo "Will fast-forward \`$TARGET_BRANCH\` from \`$base7\` to \`$head7\`."
   fi
   echo ""
+  # Written before the install tests run: the report job's Result section,
+  # at the end of the summary, says what the run did.
+  echo "The install and upgrade tests run after this is written; the **Result** at the end of this summary says what the run did."
+  echo ""
 
   subject="$(subject_of "$HEAD_SHA")"
 
