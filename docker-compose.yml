@@ -58,6 +58,11 @@ services:
       start_period: 30s
 
   blackvault:
+    # BLACKVAULT_IMAGE is the published image pinned to the checked-out commit;
+    # install and update write it to .env in image mode. Without it the image is
+    # built from this folder and tagged blackvault:local. `build:` stays so that
+    # `docker compose build` (older update scripts, source-build mode) still works.
+    image: ${BLACKVAULT_IMAGE:-blackvault:local}
     build: .
     container_name: blackvault
     restart: unless-stopped
