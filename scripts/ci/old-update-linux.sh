@@ -107,6 +107,13 @@ sudo -u "$TEST_USER" -H bash -c "
   git clone -q -b $BRANCH '$ORIGIN' '$OLD'
   git -C '$OLD' config user.email ci@example.invalid
   git -C '$OLD' config user.name ci
+  # $OLD_SHA stores install.bat and update.bat with CRLF while its
+  # .gitattributes says 'text eol=crlf', so a fresh clone shows both as
+  # modified and that release's update.sh (which predates
+  # clear_bat_eol_only_changes) refuses to pull. Treat them as raw for this
+  # clone, as clear_bat_eol_only_changes does, so the pull starts clean.
+  printf 'install.bat -text\nupdate.bat -text\n' > '$OLD/.git/info/attributes'
+  [ -z \"\$(git -C '$OLD' status --porcelain -- install.bat update.bat)\" ]
 "
 [ "$(as_user "git rev-parse --short=7 HEAD")" = "$OLD_SHA" ] || fail "the clone is not at $OLD_SHA"
 as_user "git symbolic-ref -q HEAD" >/dev/null || fail "the clone is on a detached HEAD (the update would not pull)"
