@@ -189,6 +189,26 @@ bv_line_branch() {
 }
 
 # ---------------------------------------------------------------------------
+# bv_branch_rev <branch> -> the commit a switch to <branch> lands on: origin's
+# copy when there is one (install.sh and update.sh call this right after a
+# clone or a fetch, so it is current), else the local branch. Exit 1, printing
+# nothing, when neither exists.
+bv_branch_rev() {
+  git rev-parse -q --verify "refs/remotes/origin/$1^{commit}" 2>/dev/null ||
+    git rev-parse -q --verify "refs/heads/$1^{commit}" 2>/dev/null
+}
+
+# bv_branch_ready <branch>
+# Exit 0 when that commit has scripts/image-ref.sh, i.e. the branch's own
+# install.sh and update.sh run published images. A branch from before image
+# installs (or one that does not exist) is not switched to: exit 1.
+bv_branch_ready() {
+  local rev
+  rev="$(bv_branch_rev "$1")" || return 1
+  git cat-file -e "$rev:scripts/image-ref.sh" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
 # bv_pull_or_build <ref>
 #
 # Gets the app image ready; starts nothing. Waits for <ref> to be published

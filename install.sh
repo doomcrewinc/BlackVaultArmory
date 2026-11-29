@@ -167,13 +167,9 @@ if [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-wo
     exit 1
   fi
   CURRENT_BRANCH=$(git symbolic-ref -q --short HEAD || true)
-  # What `git switch` would check out: the local branch, else origin's.
-  TARGET_REV=$(git rev-parse -q --verify "refs/heads/$LINE_BRANCH" ||
-    git rev-parse -q --verify "refs/remotes/origin/$LINE_BRANCH" || true)
   if [ -z "$CURRENT_BRANCH" ]; then
     echo "Note: this checkout is on a detached HEAD; it stays on this commit."
-  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ] &&
-    { [ -z "$TARGET_REV" ] || ! git cat-file -e "$TARGET_REV:scripts/image-ref.sh" 2>/dev/null; }; then
+  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ] && ! bv_branch_ready "$LINE_BRANCH"; then
     echo "WARNING: the $LINE line is not ready yet: $LINE_BRANCH has no image installs."
     echo "         Staying on $CURRENT_BRANCH and installing its image."
   elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ]; then

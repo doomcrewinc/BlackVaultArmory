@@ -19,6 +19,44 @@ echo ""
 . ./scripts/setup-token.sh
 # shellcheck source=scripts/encryption-key.sh
 . ./scripts/encryption-key.sh
+# shellcheck source=scripts/image-ref.sh
+. ./scripts/image-ref.sh
+
+# ── Options ───────────────────────────────────────────────────
+# --use-images: move this install to the published image (BLACKVAULT_SOURCE=
+# image), then update. Checked before anything is touched. A re-run of this
+# script (after the pull or a line switch) gets the same arguments.
+USE_IMAGES=""
+for arg in "$@"; do
+  case "$arg" in
+    --use-images) USE_IMAGES=1 ;;
+    *)
+      echo "ERROR: unknown option \"$arg\". The only option is --use-images."
+      echo "       Nothing was changed."
+      exit 1
+      ;;
+  esac
+done
+
+# 0 when this folder is a git checkout that git can work with. A ZIP install
+# has no .git (the folder may still sit inside some other repository).
+is_git_checkout() {
+  [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1
+}
+
+# Image mode pins the image to the checked-out commit, so it needs git.
+if [ -n "$USE_IMAGES" ] && ! is_git_checkout; then
+  if [ -e .git ]; then
+    echo "ERROR: --use-images needs git, and git was not found. Install git and run"
+    echo "       ./update.sh --use-images again."
+  else
+    echo "ERROR: --use-images needs a git checkout, and this install is not one (a ZIP"
+    echo "       download builds from source). To run the published image, re-install"
+    echo "       from a clone: git clone https://github.com/doomcrewinc/BlackVaultArmory.git"
+  fi
+  echo "       Nothing was changed."
+  exit 1
+fi
 
 # ── install.bat / update.bat line endings ──
 # Releases before this one stored install.bat and update.bat with CRLF in
@@ -133,7 +171,7 @@ fi
 # this shell's environment (a shell variable would override .env).
 # BLACKVAULT_UPLOADS_SNAPSHOT is set below only for the one `up` after the
 # uploads snapshot; an inherited value must never reach it.
-unset BLACKVAULT_DATABASE_URL BLACKVAULT_DB_PROVIDER BLACKVAULT_POSTGRES_PASSWORD BLACKVAULT_UPLOADS_SNAPSHOT
+unset BLACKVAULT_DATABASE_URL BLACKVAULT_DB_PROVIDER BLACKVAULT_POSTGRES_PASSWORD BLACKVAULT_UPLOADS_SNAPSHOT BLACKVAULT_IMAGE
 # "Nothing was rebuilt or restarted", not "pulled": this point is reached a
 # second time after the pull, when the new update.sh is started.
 env_require_readable BLACKVAULT_DB_PROVIDER "Nothing was rebuilt or restarted." || exit 1
@@ -147,6 +185,23 @@ echo "Database provider: $DB_PROVIDER"
 # checked or snapshotted, and no other folder is put in its place.
 env_require_readable DATA_DIR "Nothing was rebuilt or restarted." || exit 1
 ACTIVE_DATA_DIR=$(env_value DATA_DIR)
+
+# ── Line and image keys ───────────────────────────────────────
+# BLACKVAULT_LINE (latest | develop; absent = stay on the checked-out
+# branch), BLACKVAULT_SOURCE (image | build; absent = build) and
+# BLACKVAULT_IMAGE (the pinned image, written by this script and install.sh).
+# Checked here, before the pull, so a line that cannot be used stops the
+# update with nothing pulled.
+env_require_readable BLACKVAULT_LINE "Nothing was rebuilt or restarted." || exit 1
+env_require_readable BLACKVAULT_SOURCE "Nothing was rebuilt or restarted." || exit 1
+env_require_readable BLACKVAULT_IMAGE "Nothing was rebuilt or restarted." || exit 1
+LINE=$(env_value BLACKVAULT_LINE)
+LINE_BRANCH=""
+if [ -n "$LINE" ] && ! LINE_BRANCH=$(bv_line_branch "$LINE"); then
+  echo "ERROR: unknown line \"$LINE\" in BLACKVAULT_LINE (.env): use latest or develop."
+  echo "       Nothing was rebuilt or restarted."
+  exit 1
+fi
 
 # ── Preflight: verify the database exists ─────────────────────
 if [ "$DB_PROVIDER" != "sqlite" ]; then
@@ -205,10 +260,23 @@ echo ""
 # opened: everything below would be the OLD script's steps. So when the pull
 # brought anything new, start over with the new update.sh. The pull is
 # skipped on that second run (BLACKVAULT_UPDATE_REEXEC=1); everything before
-# this point is safe to run twice.
+# this point is safe to run twice. The commit that was checked out before the
+# pull travels to the second run in BV_UPDATE_FROM_SHA, for the "from" of the
+# history line; an older update.sh does not pass it.
+# A detached HEAD (a commit checked out on purpose) is not pulled.
+FROM_SHA=""
+if [ -n "${BLACKVAULT_UPDATE_REEXEC:-}" ]; then
+  FROM_SHA="${BV_UPDATE_FROM_SHA:-}"
+elif git rev-parse --git-dir > /dev/null 2>&1; then
+  FROM_SHA=$(git rev-parse HEAD 2>/dev/null || true)
+fi
+unset BV_UPDATE_FROM_SHA
 if git rev-parse --git-dir > /dev/null 2>&1; then
   if [ -n "${BLACKVAULT_UPDATE_REEXEC:-}" ]; then
     echo "Running the updated update.sh."
+    echo ""
+  elif ! git symbolic-ref -q HEAD >/dev/null 2>&1; then
+    echo "Note: this checkout is on a detached HEAD; it is not pulled and stays on this commit."
     echo ""
   else
     clear_bat_eol_only_changes
@@ -219,11 +287,74 @@ if git rev-parse --git-dir > /dev/null 2>&1; then
     if [ "$(git rev-parse HEAD 2>/dev/null || true)" != "$HEAD_BEFORE" ]; then
       echo "Restarting the update with the new update.sh..."
       echo ""
-      BLACKVAULT_UPDATE_REEXEC=1 exec bash ./update.sh "$@"
+      BLACKVAULT_UPDATE_REEXEC=1 BV_UPDATE_FROM_SHA="$FROM_SHA" exec bash ./update.sh "$@"
     fi
   fi
 fi
 unset BLACKVAULT_UPDATE_REEXEC
+
+# ── The line's branch ─────────────────────────────────────────
+# With BLACKVAULT_LINE set, the checkout follows its branch (latest = master,
+# develop = develop), as origin has it after the pull above. A switch that
+# moves HEAD starts the update over from the switched-in update.sh, the same
+# way the pull does. Nothing is switched when:
+#   - HEAD is detached (a commit checked out on purpose);
+#   - the branch has no scripts/image-ref.sh yet: it predates image installs
+#     (a warning, and the update goes on on the current branch);
+#   - the branch is master and does not contain the version that is running
+#     (the commit of BLACKVAULT_IMAGE in image mode, else the commit checked
+#     out before the pull): the older image would run against a database a
+#     newer one may have migrated. The update stops until a promotion brings
+#     master up to (or past) that commit;
+#   - the checkout has local changes, or the local branch has commits origin
+#     does not: the update stops.
+if [ -n "$LINE_BRANCH" ] && is_git_checkout; then
+  CURRENT_BRANCH=$(git symbolic-ref -q --short HEAD || true)
+  if [ -z "$CURRENT_BRANCH" ]; then
+    echo "Note: this checkout is on a detached HEAD; it stays on this commit (line $LINE)."
+  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ]; then
+    if ! bv_branch_ready "$LINE_BRANCH"; then
+      echo "WARNING: the $LINE line is not ready yet: $LINE_BRANCH has no image installs."
+      echo "         Staying on $CURRENT_BRANCH."
+    else
+      TARGET_REV=$(bv_branch_rev "$LINE_BRANCH")
+      RUNNING_REV=""
+      if [ "$(env_value BLACKVAULT_SOURCE)" = "image" ]; then
+        RUNNING_TAG=$(env_value BLACKVAULT_IMAGE)
+        RUNNING_TAG="${RUNNING_TAG##*:}"
+        RUNNING_REV=$(git rev-parse -q --verify "${RUNNING_TAG##*-}^{commit}" 2>/dev/null || true)
+      fi
+      RUNNING_REV="${RUNNING_REV:-${FROM_SHA:-$(git rev-parse HEAD)}}"
+      if [ "$LINE_BRANCH" = "master" ] && ! git merge-base --is-ancestor "$RUNNING_REV" "$TARGET_REV"; then
+        echo "ERROR: BLACKVAULT_LINE=latest, but master does not contain the version this"
+        echo "       install runs (${RUNNING_REV:0:7}, from $CURRENT_BRANCH). Running master now would"
+        echo "       start an older version on a database a newer one may have changed."
+        echo "       Wait for the next promotion to latest and run ./update.sh again, or"
+        echo "       set BLACKVAULT_LINE=develop in .env. Nothing was rebuilt or restarted."
+        exit 1
+      fi
+      if ! git diff --quiet || ! git diff --cached --quiet; then
+        echo "ERROR: this checkout has local changes, so it cannot switch to $LINE_BRANCH."
+        echo "       See them with: git status"
+        echo "       Nothing was rebuilt or restarted."
+        exit 1
+      fi
+      LOCAL_REV=$(git rev-parse -q --verify "refs/heads/$LINE_BRANCH" || true)
+      if [ -n "$LOCAL_REV" ] && ! git merge-base --is-ancestor "$LOCAL_REV" "$TARGET_REV"; then
+        echo "ERROR: the local $LINE_BRANCH branch has commits that origin does not, so"
+        echo "       this checkout is not switched to it. Nothing was rebuilt or restarted."
+        exit 1
+      fi
+      if ! git switch -q "$LINE_BRANCH" || ! git merge -q --ff-only "$TARGET_REV"; then
+        echo "ERROR: could not switch to $LINE_BRANCH (see above). Nothing was rebuilt or restarted."
+        exit 1
+      fi
+      echo "Switched to $LINE_BRANCH. Restarting the update with its update.sh..."
+      echo ""
+      BLACKVAULT_UPDATE_REEXEC=1 BV_UPDATE_FROM_SHA="$FROM_SHA" exec bash ./update.sh "$@"
+    fi
+  fi
+fi
 
 # ── Public URL, trusted proxies, direct access ────────────────
 # BLACKVAULT_PUBLIC_URL is required from this release on: the container will
@@ -245,6 +376,69 @@ fi
 if ! bv_restore_marker_refusal "${ACTIVE_DATA_DIR:-./data}/uploads"; then
   echo "       Then run ./update.sh again. Nothing was rebuilt or restarted." >&2
   exit 1
+fi
+
+# ── Mode, and the image (image mode) ──────────────────────────
+# FROM and TO name the version before and after this update for the summary
+# and update-history.log: the image tag in image mode, build@<sha7> of the
+# commit in build mode.
+OLD_SOURCE=$(env_value BLACKVAULT_SOURCE)
+OLD_IMAGE=$(env_value BLACKVAULT_IMAGE)
+if [ "$OLD_SOURCE" = "image" ] && [ -n "$OLD_IMAGE" ]; then
+  FROM="${OLD_IMAGE##*:}"
+elif [ -n "$FROM_SHA" ]; then
+  FROM="build@${FROM_SHA:0:7}"
+else
+  FROM="build@unknown"
+fi
+SOURCE="$OLD_SOURCE"
+[ -z "$USE_IMAGES" ] || SOURCE="image"
+UP_ARGS=(up -d)
+if [ "$SOURCE" = "image" ]; then
+  # The image of the checked-out commit is written to .env, then waited for
+  # and pulled (bv_pull_or_build, scripts/image-ref.sh), all before anything
+  # is asked, snapshotted or stopped. When the image is not there and the
+  # user stops, .env is put back byte for byte and the running version keeps
+  # running.
+  if ! is_git_checkout; then
+    echo "ERROR: .env has BLACKVAULT_SOURCE=image, which needs a git checkout, and this"
+    echo "       folder is not one (or git was not found). Set BLACKVAULT_SOURCE=build"
+    echo "       in .env to build from source. Nothing was rebuilt or restarted."
+    exit 1
+  fi
+  if ! IMAGE_REF=$(bv_image_ref "$(git rev-parse HEAD)") || [ -z "$IMAGE_REF" ]; then
+    echo "ERROR: could not work out the image for this commit. Nothing was rebuilt or restarted."
+    exit 1
+  fi
+  echo "Image: $IMAGE_REF"
+  # The x keeps a final newline that $(...) would strip.
+  ENV_BEFORE_PIN="$(cat .env; printf x)"
+  set_env_value .env BLACKVAULT_IMAGE "$IMAGE_REF"
+  if [ "$OLD_SOURCE" != "image" ]; then
+    set_env_value .env BLACKVAULT_SOURCE image
+  fi
+  if ! bv_pull_or_build "$IMAGE_REF"; then
+    printf '%s' "${ENV_BEFORE_PIN%x}" > .env
+    echo "       .env is as it was. Nothing was rebuilt or restarted."
+    exit 1
+  fi
+  unset ENV_BEFORE_PIN
+  # The image is ready, pulled or (when the user chose to) built locally;
+  # Compose must not build it again.
+  UP_ARGS+=(--no-build)
+  if [ "$(env_value BLACKVAULT_SOURCE)" = "image" ]; then
+    MODE="image"
+    TO="${IMAGE_REF##*:}"
+  else
+    MODE="build"
+  fi
+else
+  MODE="build"
+fi
+if [ "$MODE" = "build" ]; then
+  TO_SHA=$(git rev-parse HEAD 2>/dev/null || true)
+  TO="build@${TO_SHA:0:7}"
+  [ -n "$TO_SHA" ] || TO="build@unknown"
 fi
 
 if env_unreadable BLACKVAULT_PUBLIC_URL; then
@@ -278,9 +472,11 @@ ensure_encryption_key || {
   exit 1
 }
 
-# ── Rebuild ───────────────────────────────────────────────────
-echo "Rebuilding BlackVault image..."
-$COMPOSE build --pull
+# ── Rebuild (build mode) ──────────────────────────────────────
+if [ "$SOURCE" != "image" ]; then
+  echo "Rebuilding BlackVault image..."
+  $COMPOSE build --pull
+fi
 
 # ── Snapshot the database, BEFORE the new image starts ────────
 # The first start of a new version can change the stored data (this release
@@ -312,9 +508,9 @@ rm -f backups/.uploads-snapshot-marker
 echo ""
 echo "Restarting..."
 if [ -n "$UPLOADS_SNAPSHOT_MARKER" ]; then
-  BLACKVAULT_UPLOADS_SNAPSHOT="$UPLOADS_SNAPSHOT_MARKER" $COMPOSE up -d
+  BLACKVAULT_UPLOADS_SNAPSHOT="$UPLOADS_SNAPSHOT_MARKER" $COMPOSE "${UP_ARGS[@]}"
 else
-  $COMPOSE up -d
+  $COMPOSE "${UP_ARGS[@]}"
 fi
 
 echo ""
@@ -343,6 +539,7 @@ fi
 echo "╚══════════════════════════════════════╝"
 echo ""
 echo "  Status:   $STATUS"
+echo "  Version:  $FROM -> $TO ($MODE)"
 if [ -n "$ACTIVE_DATA_DIR" ]; then
   echo "  Data:     $ACTIVE_DATA_DIR"
 fi
@@ -350,6 +547,15 @@ echo "  URL:      $(env_value BLACKVAULT_PUBLIC_URL)"
 echo ""
 echo "  To check logs: $COMPOSE logs -f"
 echo ""
+
+# ── Update history ────────────────────────────────────────────
+# One line per update that ended healthy: UTC time, from, to, mode. In image
+# mode "from" is the tag of the image that ran before, which BLACKVAULT_IMAGE
+# can be set back to (with the repository in front).
+if [[ "$HEALTH" == "healthy" ]]; then
+  printf '%s %s -> %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FROM" "$TO" "$MODE" >> update-history.log ||
+    echo "Note: could not write update-history.log."
+fi
 
 # ── First-time setup token ────────────────────────────────────
 # Printed only while no admin account exists (see scripts/setup-token.sh).
