@@ -172,11 +172,14 @@ wait_healthy() {
 }
 
 # make_origin BRANCH BUNDLE_REF: the bare origin with BRANCH at that commit,
-# and the test user's clone of it on BRANCH.
+# and the test user's clone of it on BRANCH. --no-local: a local clone
+# hardlinks the origin's files, and aborts ("hardlink different from source")
+# when the auto-maintenance the fetch started rewrites one of them meanwhile.
 make_origin() {
-  as_user_in "$HOME_DIR" "git -c init.defaultBranch='$1' init -q --bare '$ORIGIN' &&
-    git -C '$ORIGIN' fetch -q '$BUNDLE' 'refs/bv-promote/$2:refs/heads/$1' &&
-    git clone -q --branch '$1' '$ORIGIN' '$APP'"
+  local branch="$1" ref="$2"
+  as_user_in "$HOME_DIR" "git -c init.defaultBranch='$branch' init -q --bare '$ORIGIN' &&
+    git -C '$ORIGIN' fetch -q '$BUNDLE' 'refs/bv-promote/$ref:refs/heads/$branch' &&
+    git clone -q --no-local --branch '$branch' '$ORIGIN' '$APP'"
 }
 
 # install_answers SHA LINE: what a person types into SHA's install.sh, one
