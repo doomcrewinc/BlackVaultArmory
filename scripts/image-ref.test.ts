@@ -188,3 +188,20 @@ describe("bv_wait_for_image", () => {
     expect((await wait(url, 0)).code).toBe(2);
   });
 });
+
+describe("bv_line_branch", () => {
+  it.each([
+    ["latest", "master"],
+    ["develop", "develop"],
+  ])("%s -> %s", async (line, branch) => {
+    const r = await sourced(`bv_line_branch ${line}`);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(`${branch}\n`);
+  });
+
+  it.each(["", "master", "Latest", "stable"])("%j is not a line (1)", async (line) => {
+    const r = await sourced(`bv_line_branch "${line}"`);
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+  });
+});

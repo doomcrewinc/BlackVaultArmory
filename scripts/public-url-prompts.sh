@@ -21,6 +21,16 @@ set_env_value() {
   rm -f "$tmp"
 }
 
+# remove_env_value FILE KEY — drop every KEY= line, keep FILE.bak.
+remove_env_value() {
+  local file="$1" key="$2" tmp
+  tmp="$(mktemp "${file}.XXXXXX")"
+  cp "$file" "${file}.bak"
+  grep -v "^${key}=" "$file" > "$tmp" || true
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
+}
+
 prompt_yes_no() {
   local question="$1" default="$2" hint answer
   if [ "$default" = "y" ]; then hint="[Y/n]"; else hint="[y/N]"; fi

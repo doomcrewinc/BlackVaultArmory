@@ -16,6 +16,8 @@
 #   BV_REGISTRY_URL   registry base URL (default https://ghcr.io); tests point it at a local server
 #   BV_COMMIT_DATE    YYYY-MM-DD, replaces the git lookup of the commit date
 #   BV_CURL_TIMEOUT   seconds allowed per HTTP request (default 20)
+#   BV_IMAGE_WAIT_S           how long bv_pull_or_build waits for the image (default 1500)
+#   BV_IMAGE_WAIT_INTERVAL_S  seconds between its polls (default 15)
 
 # ---------------------------------------------------------------------------
 # bv_calver_for_commit <sha>
@@ -173,4 +175,64 @@ bv_wait_for_image() {
 
   if [ "$answered" -eq 1 ]; then return 1; fi
   return 2
+}
+
+# ---------------------------------------------------------------------------
+# bv_line_branch <line> -> the branch an install on that line checks out.
+# latest -> master, develop -> develop. Anything else: exit 1, prints nothing.
+bv_line_branch() {
+  case "$1" in
+  latest) echo master ;;
+  develop) echo develop ;;
+  *) return 1 ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# bv_pull_or_build <ref>
+#
+# Gets the app image ready; starts nothing. Waits for <ref> to be published
+# (BV_IMAGE_WAIT_S, polled every BV_IMAGE_WAIT_INTERVAL_S), then runs
+# `$COMPOSE pull blackvault`. When the image did not appear, could not be
+# checked or could not be pulled, it says which and asks whether to build
+# locally (default no). Yes: .env gets BLACKVAULT_SOURCE=build and loses
+# BLACKVAULT_IMAGE, then `$COMPOSE build`.
+# Exit 0: the image is there (pulled or built); the caller starts it with
+# `up -d --no-build`. Exit 1: stopped, or the build failed.
+# Needs the caller's $COMPOSE (scripts/compose-provider.sh) and prompt_yes_no,
+# set_env_value and remove_env_value (scripts/public-url-prompts.sh), and runs
+# in the folder that holds .env.
+bv_pull_or_build() {
+  local ref="$1" rc=0 why
+  local wait_s="${BV_IMAGE_WAIT_S:-1500}" interval="${BV_IMAGE_WAIT_INTERVAL_S:-15}"
+
+  if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+    why="Could not check the registry for $ref: curl and jq are needed."
+  else
+    echo "Waiting for the image $ref (up to $((wait_s / 60)) minutes)..."
+    bv_wait_for_image "$ref" "$wait_s" "$interval" || rc=$?
+    case "$rc" in
+    0)
+      echo "Pulling $ref..."
+      if $COMPOSE pull blackvault; then
+        return 0
+      fi
+      why="Could not pull $ref (see above)."
+      ;;
+    1) why="The image $ref is not published yet (waited $((wait_s / 60)) minutes)." ;;
+    *) why="Could not check the registry for $ref (see above)." ;;
+    esac
+  fi
+
+  echo ""
+  echo "$why"
+  if [ "$(prompt_yes_no "Build locally instead?" n)" != "y" ]; then
+    echo "Stopped. Nothing was started."
+    return 1
+  fi
+  set_env_value .env BLACKVAULT_SOURCE build || return 1
+  remove_env_value .env BLACKVAULT_IMAGE || return 1
+  echo "Building BlackVault image (this may take a few minutes)..."
+  $COMPOSE build || return 1
+  return 0
 }

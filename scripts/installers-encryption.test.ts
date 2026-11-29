@@ -35,6 +35,7 @@ const TREE = [
   "scripts/encryption-key.sh",
   "scripts/db-snapshot.sh",
   "scripts/uploads-snapshot.sh",
+  "scripts/image-ref.sh",
 ];
 
 let tmp: string;
