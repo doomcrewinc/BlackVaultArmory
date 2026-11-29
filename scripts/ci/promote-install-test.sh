@@ -297,7 +297,15 @@ check_login() {
   [ "$code" = "200" ] || fail "login: HTTP $code $(cat "$WORK/login.out")"
   code="$(curl -sS -b "$jar" -o /dev/null -w "$CURL_CODE" "$BASE/api/firearms")" || fail "login: no answer"
   [ "$code" = "200" ] || fail "login: signed in, GET /api/firearms answered HTTP $code"
-  code="$(curl -sS -o /dev/null -w "$CURL_CODE" "$BASE/api/firearms")" || fail "login: no answer"
+  # Signed out, the proxy decides from its own cached "does any account exist"
+  # answer (src/lib/auth/setup-state.ts), which can still say no for up to 5 s
+  # after the first admin was created: 503 "Setup required" until then.
+  local _
+  for _ in $(seq 1 15); do
+    code="$(curl -sS -o /dev/null -w "$CURL_CODE" "$BASE/api/firearms")" || fail "login: no answer"
+    [ "$code" = "503" ] || break
+    sleep 1
+  done
   [ "$code" = "401" ] || fail "login: signed out, GET /api/firearms answered HTTP $code, want 401"
   echo "login: $ADMIN_USER signs in; signed out is refused"
 }

@@ -122,6 +122,7 @@ case "$*" in
   "compose up"*) echo "ENV-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}"; [ -z "\${BV_STUB_LOCK_ENV_ON_UP:-}" ] || chmod 444 .env ;;
   "compose pull"*) echo "PULL-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
   "compose build"*) echo "BUILD-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
+  "compose run"*) echo "RUN-IMAGE=[\${BLACKVAULT_IMAGE:-}]" >> "${calls}" ;;
 esac
 if [ -n "\${BV_STUB_FAIL_ON:-}" ]; then
   case " $* " in *" $BV_STUB_FAIL_ON "*) echo "[stub] failing on purpose: $*" >&2; exit 1 ;; esac
@@ -129,6 +130,11 @@ fi
 case "$*" in
   "compose version --short") echo 2.30.1 ;;
   "compose ps"*) echo "\${BV_STUB_PS_STATUS-Up 3 seconds (healthy)}" ;;
+  # As Compose resolves the image: the environment's BLACKVAULT_IMAGE, else
+  # the compose file's default (.env holds none in these installs).
+  "compose config --images"*) echo "\${BLACKVAULT_IMAGE:-blackvault:local}" ;;
+  # BV_STUB_ABSENT_IMAGE: an image this host does not have.
+  "image inspect \${BV_STUB_ABSENT_IMAGE:-}") exit 1 ;;
 esac
 exit 0
 `,
@@ -641,6 +647,24 @@ describe("update.sh --use-images", () => {
     expect(c).toContain("compose up -d --no-build");
     expect(c.filter((l) => l.startsWith("compose build"))).toEqual([]);
     expect(history(work)).toMatch(new RegExp(`^${ISO} build@${before} -> ${tagOf(work, "HEAD").replace(/\./g, "\\.")} image\n$`));
+  });
+
+  it("--use-images on an install built before image mode: the uploads snapshot runs in the pulled image, not the absent blackvault:local", async () => {
+    const work = cloneWithLines();
+    install(work, []);
+    // Built by an older compose file, the local image has another name, so
+    // blackvault:local does not exist here; the uploads folder has a file.
+    fs.mkdirSync(path.join(work, "data/uploads"), { recursive: true });
+    fs.writeFileSync(path.join(work, "data/uploads/a.bin"), "x");
+    advance("develop");
+    const url = await registry(200);
+    const r = await run(work, "", { BV_REGISTRY_URL: url, BV_STUB_ABSENT_IMAGE: "blackvault:local" }, ["--use-images"]);
+    expect(r.code, r.out).toBe(0);
+    const ref = `${REPO}:${tagOf(work, "HEAD")}`;
+    expect(r.out).not.toContain("does not exist yet");
+    const c = callLines(r.calls);
+    expect(c.filter((l) => l.startsWith("RUN-IMAGE="))).toEqual([`RUN-IMAGE=[${ref}]`]);
+    expect(envLines(work)).toContain(`BLACKVAULT_IMAGE=${ref}`);
   });
 
   it("--use-images, image missing, user stops: .env byte-identical (still build mode)", async () => {
