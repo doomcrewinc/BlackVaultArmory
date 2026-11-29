@@ -58,6 +58,14 @@ bv_image_ref() {
   printf '%s:%s\n' "${BV_IMAGE_REPO:-ghcr.io/doomcrewinc/blackvaultarmory}" "$tag"
 }
 
+# bv_is_image_tag <tag>
+# Exit 0 when <tag> has the shape bv_image_tag prints: YYYY.M.D (no leading
+# zeros, month 1-12, day 1-31), a hyphen, seven lowercase hex digits. Exit 1
+# for anything else, a repository prefix included. Prints nothing.
+bv_is_image_tag() {
+  [[ "$1" =~ ^[0-9]{4}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])-[0-9a-f]{7}$ ]]
+}
+
 # ---------------------------------------------------------------------------
 # bv_image_published <ref>
 #

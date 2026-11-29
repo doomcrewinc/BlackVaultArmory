@@ -67,7 +67,8 @@ const envFor = (base: string, head: string, over: Record<string, string> = {}) =
   HEAD_SHA: head,
   AHEAD: "2",
   VERSION: "2026.9.26-81f8b3a",
-  TAGS: `${IMAGE}:2026.9.26-81f8b3a\n${IMAGE}:latest`,
+  IMAGE_REF: `${IMAGE}:2026.9.26-81f8b3a`,
+  UPGRADE_FROM: "",
   CI_RUN_URL: "https://github.com/doomcrewinc/BlackVaultArmory/actions/runs/36250584621",
   CI_RUN_NUMBER: "10",
   CI_CONCLUSION: "success",
@@ -86,10 +87,9 @@ describe("the dry run says nothing happened", () => {
     expect(r.out).toContain("**Nothing was merged and nothing was pushed.**");
   });
 
-  it("still reports the version, the tags and the CI run", () => {
+  it("still reports the version, the image and the CI run", () => {
     expect(r.out).toContain("`2026.9.26-81f8b3a`");
-    expect(r.out).toContain(`- \`${IMAGE}:latest\``);
-    expect(r.out).toContain(`- \`${IMAGE}:2026.9.26-81f8b3a\``);
+    expect(r.out).toContain(`\`${IMAGE}:2026.9.26-81f8b3a\``);
     expect(r.out).toContain("[run #10 — success](https://github.com/doomcrewinc/BlackVaultArmory/actions/runs/36250584621)");
   });
 
@@ -101,6 +101,46 @@ describe("the dry run says nothing happened", () => {
 
   it("says how to turn it into a real promotion", () => {
     expect(r.out).toContain("dry run** unchecked to promote");
+  });
+
+  it("says latest would be re-tagged from that image, by digest, with no rebuild", () => {
+    expect(r.out).toContain("would re-tag");
+    expect(r.out).toContain("as `latest`");
+    expect(r.out).toContain("by digest");
+    expect(r.out).not.toContain("Publish image");
+  });
+
+  it("names current master as the upgrade start point when none was given", () => {
+    expect(r.out).toContain("| Upgrade test from | current `master` |");
+  });
+});
+
+describe("a chosen upgrade start point is reported", () => {
+  const { dir, base, head } = repoWith(["feat: one"]);
+  const r = render(envFor(base, head, { PROMOTE_MODE: "dry-run", UPGRADE_FROM: "2026.9.1-0123abc" }), dir);
+  it("shows the tag", () => {
+    expect(r.out).toContain("| Upgrade test from | `2026.9.1-0123abc` |");
+  });
+});
+
+describe("nothing to promote says so and nothing else", () => {
+  const { dir, head } = repoWith(["feat: one"]);
+  const r = render(envFor(head, head, { PROMOTE_MODE: "nothing", AHEAD: "0" }), dir);
+
+  it("exits 0", () => expect(r.code).toBe(0));
+
+  it("headlines it and names the commit master already has", () => {
+    expect(r.out).toContain("## Promote — nothing to promote");
+    expect(r.out).toContain(`\`master\` already contains \`${head.slice(0, 7)}\``);
+    expect(r.out).toContain("Nothing was pushed and nothing was re-tagged.");
+  });
+
+  it("does not describe a promotion", () => {
+    expect(r.out).not.toContain("DRY RUN");
+    expect(r.out).not.toContain("Fast-forwarded");
+    expect(r.out).not.toContain("would re-tag");
+    expect(r.out).not.toContain("re-tags");
+    expect(r.out).not.toContain("### Commits");
   });
 });
 
@@ -116,6 +156,12 @@ describe("a real promotion says what moved", () => {
   it("does not claim a dry run", () => {
     expect(r.out).not.toContain("DRY RUN");
     expect(r.out).not.toContain("Nothing was merged");
+  });
+
+  it("says latest is re-tagged from that image by the next job", () => {
+    expect(r.out).toContain(`\`${IMAGE}:2026.9.26-81f8b3a\``);
+    expect(r.out).toContain("re-tags");
+    expect(r.out).not.toContain("would re-tag");
   });
 
   it("links the branch it moved", () => {
@@ -137,6 +183,13 @@ describe("a commit subject is data, never code", () => {
     expect(r.out).not.toMatch(/uid=\d+/);
   });
 
+  it("does not execute an upgrade_from value", () => {
+    const { dir, base, head } = repoWith(["feat: one"]);
+    const r = render(envFor(base, head, { PROMOTE_MODE: "dry-run", UPGRADE_FROM: "$(id)" }), dir);
+    expect(r.out).toContain("$(id)");
+    expect(r.out).not.toMatch(/uid=\d+/);
+  });
+
   it("does not execute a branch name", () => {
     const { dir, base, head } = repoWith(["feat: one"]);
     const r = render(
@@ -149,14 +202,14 @@ describe("a commit subject is data, never code", () => {
 });
 
 describe("missing values degrade instead of crashing", () => {
-  it("survives an empty tag list and an unknown commit range", () => {
+  it("survives an empty image ref and an unknown commit range", () => {
     const { dir } = repoWith([]);
     const r = render(
       {
         PROMOTE_MODE: "dry-run",
         BASE_SHA: "",
         HEAD_SHA: "",
-        TAGS: "",
+        IMAGE_REF: "",
         VERSION: "",
         CI_RUN_URL: "",
         CI_CONCLUSION: "",
@@ -164,7 +217,7 @@ describe("missing values degrade instead of crashing", () => {
       dir,
     );
     expect(r.code).toBe(0);
-    expect(r.out).toContain("_(none derived)_");
+    expect(r.out).toContain("_(no image)_");
     expect(r.out).toContain("_(commit range unavailable)_");
   });
 });

@@ -185,27 +185,131 @@ describe("a diverged master is refused", () => {
   });
 });
 
-describe("nothing to promote is its own answer, not a divergence", () => {
-  it("exits 2 when the two refs are the same commit", () => {
+describe("nothing to promote is a green no-op, not a divergence", () => {
+  it("exits 0 when the two refs are the same commit, and never says fast-forward", () => {
     const repo = newRepo();
     git(repo, ["branch", "-f", "master", "develop"]);
 
     const r = run(repo, ["master", "develop"]);
-    expect(r.code).toBe(2);
+    expect(r.code).toBe(0);
     expect(r.err).toContain("nothing to promote");
     expect(r.err).not.toContain("::error::");
+    expect(r.out).not.toContain("fast-forward OK");
   });
 
-  it("reports ahead=0 and status=up-to-date", () => {
+  it("reports nothing=true, ahead=0 and status=up-to-date", () => {
     const repo = newRepo();
     git(repo, ["branch", "-f", "master", "develop"]);
     const outFile = path.join(repo, "gh-output");
     fs.writeFileSync(outFile, "");
 
-    expect(run(repo, ["master", "develop"], { GITHUB_OUTPUT: outFile }).code).toBe(2);
+    expect(run(repo, ["master", "develop"], { GITHUB_OUTPUT: outFile }).code).toBe(0);
     const written = fs.readFileSync(outFile, "utf8");
+    expect(written).toContain("nothing=true");
     expect(written).toContain("ahead=0");
     expect(written).toContain("status=up-to-date");
+  });
+
+  it("a real fast-forward reports nothing=false", () => {
+    const repo = newRepo();
+    commit(repo, "feat: one");
+    const outFile = path.join(repo, "gh-output");
+    fs.writeFileSync(outFile, "");
+    expect(run(repo, ["master", "develop"], { GITHUB_OUTPUT: outFile }).code).toBe(0);
+    expect(fs.readFileSync(outFile, "utf8")).toContain("nothing=false");
+  });
+
+  it("a divergence never reports nothing=true", () => {
+    const repo = newRepo();
+    git(repo, ["switch", "-q", "master"]);
+    commit(repo, "only on master");
+    git(repo, ["switch", "-q", "develop"]);
+    const outFile = path.join(repo, "gh-output");
+    fs.writeFileSync(outFile, "");
+    expect(run(repo, ["master", "develop"], { GITHUB_OUTPUT: outFile }).code).toBe(1);
+    const written = fs.readFileSync(outFile, "utf8");
+    expect(written).toContain("nothing=false");
+    expect(written).not.toContain("nothing=true");
+  });
+});
+
+describe("a chosen commit on the source branch", () => {
+  /** master at the first commit, develop three commits ahead. */
+  function threeAhead() {
+    const repo = newRepo();
+    const one = commit(repo, "feat: one");
+    const two = commit(repo, "feat: two");
+    const three = commit(repo, "feat: three");
+    return { repo, one, two, three };
+  }
+
+  it("promotes that commit, given as a short sha, and reports it in full", () => {
+    const { repo, two } = threeAhead();
+    const outFile = path.join(repo, "gh-output");
+    fs.writeFileSync(outFile, "");
+
+    const r = run(repo, ["master", "develop", two.slice(0, 7)], { GITHUB_OUTPUT: outFile });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("(2 commit(s))");
+    const written = fs.readFileSync(outFile, "utf8");
+    expect(written).toContain(`head_sha=${two}`);
+    expect(written).toContain("nothing=false");
+  });
+
+  it("accepts a full sha", () => {
+    const { repo, three } = threeAhead();
+    expect(run(repo, ["master", "develop", three]).code).toBe(0);
+  });
+
+  it("an empty commit argument means the head of the source branch", () => {
+    const { repo, three } = threeAhead();
+    const outFile = path.join(repo, "gh-output");
+    fs.writeFileSync(outFile, "");
+    expect(run(repo, ["master", "develop", ""], { GITHUB_OUTPUT: outFile }).code).toBe(0);
+    expect(fs.readFileSync(outFile, "utf8")).toContain(`head_sha=${three}`);
+  });
+
+  it("refuses a commit that is not on the source branch", () => {
+    const { repo } = threeAhead();
+    git(repo, ["switch", "-q", "-c", "feature"]);
+    const stray = commit(repo, "feat: only on a feature branch");
+    git(repo, ["switch", "-q", "develop"]);
+
+    const r = run(repo, ["master", "develop", stray]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("is not on develop");
+    expect(r.out).not.toContain("fast-forward OK");
+  });
+
+  it("a commit master already contains is nothing to promote", () => {
+    const { repo, one, two } = threeAhead();
+    git(repo, ["branch", "-f", "master", two]);
+    const outFile = path.join(repo, "gh-output");
+    fs.writeFileSync(outFile, "");
+
+    const r = run(repo, ["master", "develop", one], { GITHUB_OUTPUT: outFile });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("already contains");
+    expect(fs.readFileSync(outFile, "utf8")).toContain("nothing=true");
+  });
+
+  it.each(["develop", "master", "HEAD~1", "zzzzzzz", "81f8b3", "$(id)", "-h", `${"a".repeat(41)}`])(
+    "refuses %j as a commit (exit 3)",
+    (arg) => {
+      const { repo } = threeAhead();
+      const r = run(repo, ["master", "develop", arg]);
+      expect(r.code).toBe(3);
+      expect(r.err).toContain("not a commit sha");
+      expect(r.err).not.toContain(arg);
+      expect(r.out).not.toMatch(/uid=\d+/);
+    },
+  );
+
+  it("refuses a well-formed sha that does not exist (exit 3)", () => {
+    const { repo } = threeAhead();
+    const r = run(repo, ["master", "develop", "0123456789abcdef0123456789abcdef01234567"]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("cannot resolve");
   });
 });
 

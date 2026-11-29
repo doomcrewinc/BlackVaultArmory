@@ -205,3 +205,41 @@ describe("bv_line_branch", () => {
     expect(r.out).toBe("");
   });
 });
+
+describe("bv_is_image_tag", () => {
+  it.each(["2026.9.5-81f8b3a", "2026.12.31-0000000", "2026.1.1-abcdef0"])(
+    "%j is a pinned tag (0)",
+    async (tag) => {
+      expect((await sourced(`bv_is_image_tag "$T"`, { T: tag })).code).toBe(0);
+    },
+  );
+
+  it.each([
+    "",
+    "latest",
+    "develop",
+    "2026.09.5-81f8b3a",
+    "2026.9.05-81f8b3a",
+    "2026.0.5-81f8b3a",
+    "2026.13.5-81f8b3a",
+    "2026.9.0-81f8b3a",
+    "2026.9.32-81f8b3a",
+    "26.9.5-81f8b3a",
+    "2026.9.5-81F8B3A",
+    "2026.9.5-81f8b3",
+    "2026.9.5-81f8b3a0",
+    "2026.9.5_81f8b3a",
+    "x2026.9.5-81f8b3a",
+    "2026.9.5-81f8b3a\nlatest",
+    "ghcr.io/doomcrewinc/blackvaultarmory:2026.9.5-81f8b3a",
+  ])("%j is not (1)", async (tag) => {
+    const r = await sourced(`bv_is_image_tag "$T"`, { T: tag });
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+  });
+
+  it("the tag bv_image_tag makes passes it", async () => {
+    const r = await sourced(`bv_is_image_tag "$(bv_image_tag "${SHA}")"`);
+    expect(r.code).toBe(0);
+  });
+});
