@@ -4656,7 +4656,7 @@ $r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv -BatArgs "-
 Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
 Assert ($r.Output -match "--use-image") "names the option"
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
-Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (@(Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario UM3
@@ -4713,7 +4713,7 @@ Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
 Assert ($r.Output -match "next promotion") "says to wait for the next promotion"
 Assert ((Get-Branch $c.Work) -eq "develop") "still on develop"
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
-Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (@(Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
 Assert ((Get-History $c.Work) -eq "") "no history line"
 Show-EvidenceIfFailed $r
 
@@ -4778,7 +4778,7 @@ Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
 Assert ($r.Output -match "local changes") "says the checkout has local changes"
 Assert ((Get-Branch $c.Work) -eq "master") "still on master"
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
-Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (@(Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario UM10
@@ -4808,7 +4808,7 @@ Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
 Assert ($r.Output -match 'unknown line "stable"') "names the line"
 Assert ((Get-Rev $c.Work HEAD) -eq $head) "not pulled"
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
-Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (@(Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario UM12
@@ -4823,7 +4823,7 @@ Assert ($r.Output -match "is not published yet") "says the image is not publishe
 Assert ($r.Output -match "Nothing was started\.") "Nothing was started."
 Assert ($r.Output -match "\.env is as it was\.") ".env is as it was."
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
-Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (@(Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
 Assert (-not (Test-Path (Join-Path $c.Work "backups"))) "no snapshot"
 Assert ((Get-History $c.Work) -eq "") "no history line"
 Show-EvidenceIfFailed $r
@@ -4881,7 +4881,7 @@ Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
 Assert ($r.Output -match "BLACKVAULT_IMAGE line this script does not read") "names the line"
 Assert ((Get-Rev $c.Work HEAD) -eq $head) "not pulled"
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
-Assert ((Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
+Assert (@(Get-Actions $r).Count -eq 0) "nothing built, pulled, stopped or started"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario UM16
