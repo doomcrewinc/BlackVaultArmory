@@ -408,7 +408,8 @@ if [ "$SOURCE" = "image" ]; then
   if ! is_git_checkout; then
     echo "ERROR: .env has BLACKVAULT_SOURCE=image, which needs a git checkout, and this"
     echo "       folder is not one (or git was not found). Set BLACKVAULT_SOURCE=build"
-    echo "       in .env to build from source. Nothing was rebuilt or restarted."
+    echo "       and remove the BLACKVAULT_IMAGE line in .env to build from source."
+    echo "       Nothing was rebuilt or restarted."
     exit 1
   fi
   if ! IMAGE_REF=$(bv_image_ref "$(git rev-parse HEAD)") || [ -z "$IMAGE_REF" ]; then
@@ -433,6 +434,9 @@ if [ "$SOURCE" = "image" ]; then
   fi
 else
   MODE="build"
+  # Build and start get the local build tag through their environment, so
+  # a BLACKVAULT_IMAGE left in .env never names the local build.
+  UP_IMAGE="$BV_LOCAL_IMAGE"
 fi
 if [ "$MODE" != "image" ]; then
   TO_SHA=$(git rev-parse HEAD 2>/dev/null || true)
@@ -474,7 +478,7 @@ ensure_encryption_key || {
 # ── Rebuild (build mode) ──────────────────────────────────────
 if [ "$SOURCE" != "image" ]; then
   echo "Rebuilding BlackVault image..."
-  $COMPOSE build --pull
+  BLACKVAULT_IMAGE="$UP_IMAGE" $COMPOSE build --pull
 fi
 
 # ── Snapshot the database, BEFORE the new image starts ────────

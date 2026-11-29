@@ -4509,8 +4509,42 @@ $calls = Get-StubLines $r
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
 Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
 Assert ($calls -contains "compose up -d") "started"
-Assert ($calls[[Array]::IndexOf($calls, "compose up -d") + 2] -eq "ENV BLACKVAULT_IMAGE=[]") "with Compose's default image"
+Assert ($calls -contains "image inspect blackvault:local") "looked for the local build"
+Assert ($calls[[Array]::IndexOf($calls, "compose up -d") + 2] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "with the local build tag"
 Assert (@($calls | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled nothing"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------ scenario IM14b
+Write-Scenario "install.bat over an existing install - image mode without BLACKVAULT_IMAGE and no local build: pins HEAD, pulls it, starts it without building"
+$c = New-LineClone "im14b"
+Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image") | Out-Null
+$ref = "${Repo}:$(Get-TagOf $c.Work HEAD)"
+Set-Registry 200
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -EnvVars (Join-Env @{ "BV_STUB_NO_LOCAL_IMAGE" = "1" })
+$envl = Get-EnvLines $c.Work
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ($r.Output -match "No local build to start: using the published image of this checkout\.") "says it uses the published image"
+Assert ($calls -contains "compose pull blackvault") "pulled"
+Assert ($calls[[Array]::IndexOf($calls, "compose pull blackvault") + 1] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "pulled HEAD's image"
+Assert ($calls -contains "compose up -d --no-build") "started without building"
+Assert ($calls[[Array]::IndexOf($calls, "compose up -d --no-build") + 2] -eq "ENV BLACKVAULT_IMAGE=[$ref]") "started it"
+Assert (@($calls | Where-Object { $_ -like "compose build*" }).Count -eq 0) "built nothing"
+Assert ($envl -contains "BLACKVAULT_IMAGE=$ref") ".env names the image"
+Assert ($envl -contains "BLACKVAULT_SOURCE=image") "image mode kept"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------ scenario IM14c
+Write-Scenario "install.bat over an existing install - image mode without BLACKVAULT_IMAGE, no local build, image missing, build declined: nothing built or started"
+$c = New-LineClone "im14c"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image")
+Set-Registry 404
+$r = Invoke-Bat -Dir $c.Work -Script "install.bat" -Answers @("n") -EnvVars (Join-Env @{ "BV_STUB_NO_LOCAL_IMAGE" = "1" })
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "is not published yet") "says the image is not published"
+Assert ($r.Output -match "Nothing was started\.") "nothing was started"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+Assert (@(Get-Actions $r | Where-Object { $_ -like "compose up*" -or $_ -like "compose build*" }).Count -eq 0) "built and started nothing"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario IM15
@@ -4576,6 +4610,25 @@ Assert ($calls -notcontains "compose up -d --no-build") "not --no-build"
 Assert (@($calls | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled no image"
 Assert ((Get-History $c.Work) -match "^$IsoUtc build@$from -> build@$to build\r\n$") "history: build@$from -> build@$to build (got '$(Get-History $c.Work)')"
 Assert ($r.Output -match [regex]::Escape("build@$from -> build@$to")) "the summary names from and to"
+Show-EvidenceIfFailed $r
+
+# ------------------------------------------------------------- scenario UM1b
+Write-Scenario "update.bat - a BLACKVAULT_IMAGE left in .env does not name the local build: build and up get blackvault:local"
+$c = New-LineClone "um1b"
+$before = Set-ImageInstall $c.Work @("BLACKVAULT_SOURCE=build", "BLACKVAULT_IMAGE=$OldRef")
+Step-Branch $c "develop"
+$r = Invoke-Bat -Dir $c.Work -Script "update.bat" -EnvVars $ImageEnv
+$calls = Get-StubLines $r
+Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
+Assert ((Get-EnvText $c.Work) -eq $before) ".env byte-identical"
+$iB = [Array]::IndexOf($calls, "compose build --pull")
+$iU = [Array]::IndexOf($calls, "compose up -d")
+Assert ($iB -ge 0) "built with --pull"
+Assert ($calls[$iB + 1] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "the build made blackvault:local"
+Assert ($iU -gt $iB) "started with up -d after the build"
+Assert ($calls[$iU + 2] -eq "ENV BLACKVAULT_IMAGE=[blackvault:local]") "the start ran blackvault:local"
+Assert (@($calls | Where-Object { $_ -like "compose pull*" }).Count -eq 0) "pulled no image"
+Assert ($r.StubLog -notmatch [regex]::Escape($OldRef)) "Compose never saw the image .env names"
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario UM2

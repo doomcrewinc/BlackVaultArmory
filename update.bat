@@ -172,7 +172,7 @@ if defined BV_SKIP_PULL if "!GIT_DIR!"=="!BV_NO_PULL_GIT_DIR!" (
 )
 set "BV_SKIP_PULL="
 :: docker compose must get BLACKVAULT_IMAGE from .env only, never from the
-:: console: it is set below for the one pull and the one `up` that need it.
+:: console: it is set below only for the pull, build and `up` that need it.
 set "BLACKVAULT_IMAGE="
 
 :: ── Options ───────────────────────────────────────────────────
@@ -382,6 +382,9 @@ set "TO=!IMAGE_TAG!"
 :: Built locally for this run only; BLACKVAULT_SOURCE stays image.
 if defined BV_BUILT set "MODE=build-fallback"
 :mode_done
+:: Build mode: build and start get the local build tag through this
+:: process, so a BLACKVAULT_IMAGE left in .env never names the local build.
+if not "!SOURCE!"=="image" set "UP_IMAGE=blackvault:local"
 if "!MODE!"=="image" goto :mode_named
 set "TO=build@unknown"
 set "_HEAD="
@@ -452,8 +455,11 @@ if errorlevel 1 goto :key_failed
 :: ── Rebuild (build mode) ───────────────────────────────────────
 if "!SOURCE!"=="image" goto :upd_rebuilt
 echo Rebuilding BlackVault image...
+set "BLACKVAULT_IMAGE=!UP_IMAGE!"
 %COMPOSE% build --pull
-if errorlevel 1 goto :compose_failed
+set "_RB_RC=!errorlevel!"
+set "BLACKVAULT_IMAGE="
+if not "!_RB_RC!"=="0" goto :compose_failed
 :upd_rebuilt
 
 :: ── Snapshot the database, BEFORE the new image starts ─────────
@@ -483,7 +489,8 @@ if exist "backups\.uploads-snapshot-marker" (
 :: line needs, and leaving it defined for the rest of this script (health
 :: wait, logs) is harmless - nothing else here reads it.
 if defined UPLOADS_SNAPSHOT_MARKER set "BLACKVAULT_UPLOADS_SNAPSHOT=!UPLOADS_SNAPSHOT_MARKER!"
-:: The same for the image :pull_or_build got (image mode only).
+:: The same for the image to start: what :pull_or_build got in image mode,
+:: the local build tag in build mode.
 if defined UP_IMAGE set "BLACKVAULT_IMAGE=!UP_IMAGE!"
 echo.
 echo Restarting...
@@ -649,7 +656,8 @@ exit /b 1
 :image_needs_git
 echo ERROR: .env has BLACKVAULT_SOURCE=image, which needs a git checkout, and this
 echo        folder is not one (or git was not found). Set BLACKVAULT_SOURCE=build
-echo        in .env to build from source. Nothing was rebuilt or restarted.
+echo        and remove the BLACKVAULT_IMAGE line in .env to build from source.
+echo        Nothing was rebuilt or restarted.
 pause
 exit /b 1
 

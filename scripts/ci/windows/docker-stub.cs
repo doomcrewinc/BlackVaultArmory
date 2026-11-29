@@ -155,6 +155,8 @@
 //   BV_STUB_LOCK_ENV_ON_UP   "1" makes `compose up` mark .env (in the current
 //                            folder) read-only, so the scripts' write of
 //                            BLACKVAULT_IMAGE after the start fails.
+//   BV_STUB_NO_LOCAL_IMAGE   "1" makes `docker image inspect` exit 1 (no such
+//                            image), as when blackvault:local was never built.
 
 using System;
 using System.IO;
@@ -197,6 +199,14 @@ internal static class DockerStub
 
         if (args.Length == 0 || !string.Equals(args[0], "compose", StringComparison.OrdinalIgnoreCase))
         {
+            if (args.Length > 1 &&
+                string.Equals(args[0], "image", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(args[1], "inspect", StringComparison.OrdinalIgnoreCase) &&
+                Environment.GetEnvironmentVariable("BV_STUB_NO_LOCAL_IMAGE") == "1")
+            {
+                Console.Error.WriteLine("Error: No such image: " + (args.Length > 2 ? args[2] : ""));
+                return 1;
+            }
             Console.WriteLine("[stub] docker " + joined);
             return 0;
         }

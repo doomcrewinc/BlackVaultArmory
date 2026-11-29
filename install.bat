@@ -94,8 +94,23 @@ if defined _EV_BAD goto :env_unreadable
 call :ensure_encryption_key
 if errorlevel 1 goto :key_failed
 :: Image mode with no BLACKVAULT_IMAGE: the last update built locally (the
-:: image was not published yet); that build is started as it is.
-if not defined EXISTING_IMAGE goto :existing_start
+:: image was not published yet), and that build is started as it is. With
+:: no local build to start (a first install that stopped at "Build locally
+:: instead?", or a removed image), the image of the checked-out commit is
+:: pinned and pulled as below, so Compose does not build one the user did
+:: not ask for. As install.sh.
+if defined EXISTING_IMAGE goto :existing_pull
+if not "!EXISTING_SOURCE!"=="image" goto :existing_start
+docker image inspect blackvault:local >nul 2>&1
+if not errorlevel 1 goto :existing_start
+set "_HEAD="
+if exist ".git" for /f "usebackq delims=" %%H in (`git rev-parse HEAD 2^>nul`) do set "_HEAD=%%H"
+if not defined _HEAD goto :existing_no_image
+call :image_tag _HEAD
+if errorlevel 1 goto :existing_no_image
+set "EXISTING_IMAGE=!IMAGE_REF!"
+echo No local build to start: using the published image of this checkout.
+:existing_pull
 echo Image: !EXISTING_IMAGE!
 call :pull_or_build EXISTING_IMAGE
 if errorlevel 1 goto :image_stopped
@@ -108,7 +123,10 @@ call :record_image EXISTING_IMAGE
 if errorlevel 1 goto :image_stopped
 goto :summary_existing
 :existing_start
+:: Build mode, or image mode starting its local build: the local build
+:: tag, even when .env still names a published image.
 echo Starting with existing configuration...
+set "BLACKVAULT_IMAGE=blackvault:local"
 %COMPOSE% up -d
 if errorlevel 1 goto :compose_failed
 goto :summary_existing
@@ -587,6 +605,13 @@ exit /b 1
 
 :line_no_image
 echo ERROR: could not work out the image for this commit. Nothing was changed.
+pause
+exit /b 1
+
+:existing_no_image
+echo ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE, there is no local
+echo        build to start, and the image for this checkout could not be worked out.
+echo        Nothing was changed.
 pause
 exit /b 1
 

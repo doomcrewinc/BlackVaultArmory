@@ -183,6 +183,12 @@ describe("text shared with the .sh scripts", () => {
     ["update", "update", 'echo "ERROR: could not write BLACKVAULT_SOURCE=image to .env. Set it by hand."', "echo ERROR: could not write BLACKVAULT_SOURCE=image to .env. Set it by hand."],
     ["update", "update", 'echo "ERROR: BlackVault was updated, but .env could not be written (see above)."', "if defined ENV_WRITE_FAILED echo ERROR: BlackVault was updated, but .env could not be written (see above)."],
     ["update", "update", 'echo "Note: could not write update-history.log."', '(echo !_NOW! !FROM! -^> !TO! !MODE!)>>"update-history.log" || echo Note: could not write update-history.log.'],
+    ["install", "install", 'echo "ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE, there is no local"', "echo ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE, there is no local"],
+    ["install", "install", 'echo "       build to start, and the image for this checkout could not be worked out."', "echo        build to start, and the image for this checkout could not be worked out."],
+    ["install", "install", 'echo "No local build to start: using the published image of this checkout."', "echo No local build to start: using the published image of this checkout."],
+    ["update", "update", 'echo "ERROR: .env has BLACKVAULT_SOURCE=image, which needs a git checkout, and this"', "echo ERROR: .env has BLACKVAULT_SOURCE=image, which needs a git checkout, and this"],
+    ["update", "update", 'echo "       folder is not one (or git was not found). Set BLACKVAULT_SOURCE=build"', "echo        folder is not one (or git was not found). Set BLACKVAULT_SOURCE=build"],
+    ["update", "update", 'echo "       and remove the BLACKVAULT_IMAGE line in .env to build from source."', "echo        and remove the BLACKVAULT_IMAGE line in .env to build from source."],
     ["imageRef", "install", 'echo "Stopped. Nothing was started."', "echo Stopped. Nothing was started."],
     ["imageRef", "install", 'echo "Building BlackVault image (this may take a few minutes)..."', "echo Building BlackVault image (this may take a few minutes)..."],
     ["imageRef", "install", 'echo "This build is for this run only: the next update uses the published image again."', "echo This build is for this run only: the next update uses the published image again."],
@@ -225,6 +231,45 @@ describe("Compose never gets a BLACKVAULT_IMAGE from the console, and starts the
     const upd = plain(BAT.update).filter((l) => l.startsWith("%COMPOSE% up"));
     expect(upd).toEqual(["%COMPOSE% up -d !UP_NO_BUILD!"]);
     expect(plain(BAT.update)).toContain('set "UP_NO_BUILD=--no-build"');
+  });
+});
+
+describe("a local build is never started or made under a published image's name", () => {
+  it("install.bat: image mode with no BLACKVAULT_IMAGE starts the local build only when it exists, else pins HEAD and pulls", () => {
+    const lines = plain(BAT.install);
+    const at = lines.indexOf("if defined EXISTING_IMAGE goto :existing_pull");
+    expect(at).toBeGreaterThan(0);
+    expect(lines.slice(at + 1, at + 10)).toEqual([
+      'if not "!EXISTING_SOURCE!"=="image" goto :existing_start',
+      "docker image inspect blackvault:local >nul 2>&1",
+      "if not errorlevel 1 goto :existing_start",
+      'set "_HEAD="',
+      'if exist ".git" for /f "usebackq delims=" %%H in (`git rev-parse HEAD 2^>nul`) do set "_HEAD=%%H"',
+      "if not defined _HEAD goto :existing_no_image",
+      "call :image_tag _HEAD",
+      "if errorlevel 1 goto :existing_no_image",
+      'set "EXISTING_IMAGE=!IMAGE_REF!"',
+    ]);
+    expect(lines[lines.indexOf(":existing_pull") + 2]).toBe("call :pull_or_build EXISTING_IMAGE");
+    const start = lines.indexOf(":existing_start");
+    const up = lines.findIndex((l, i) => i > start && l === "%COMPOSE% up -d");
+    expect(lines.slice(start, up)).toContain('set "BLACKVAULT_IMAGE=blackvault:local"');
+  });
+
+  it("update.bat: build mode builds and starts blackvault:local through this process", () => {
+    const lines = plain(BAT.update);
+    const done = lines.indexOf(":mode_done");
+    const code = lines.slice(done + 1).filter((l) => !l.startsWith("::"));
+    expect(code[0]).toBe('if not "!SOURCE!"=="image" set "UP_IMAGE=blackvault:local"');
+    const build = lines.indexOf("%COMPOSE% build --pull");
+    expect(lines[build - 1]).toBe('set "BLACKVAULT_IMAGE=!UP_IMAGE!"');
+    expect(lines.slice(build + 1, build + 4)).toEqual([
+      'set "_RB_RC=!errorlevel!"',
+      'set "BLACKVAULT_IMAGE="',
+      'if not "!_RB_RC!"=="0" goto :compose_failed',
+    ]);
+    const up = lines.indexOf("%COMPOSE% up -d !UP_NO_BUILD!");
+    expect(lines.slice(build, up)).toContain('if defined UP_IMAGE set "BLACKVAULT_IMAGE=!UP_IMAGE!"');
   });
 });
 
@@ -289,10 +334,13 @@ describe("the Windows scenarios mirror the .sh tests", () => {
     "install.bat - existing .env keeps its mode",
     "install.bat over an existing install - image mode: pulls BLACKVAULT_IMAGE and starts it without building",
     "install.bat over an existing install - image mode without BLACKVAULT_IMAGE (the last update built locally): starts that build, no pull",
+    "install.bat over an existing install - image mode without BLACKVAULT_IMAGE and no local build: pins HEAD, pulls it, starts it without building",
+    "install.bat over an existing install - image mode without BLACKVAULT_IMAGE, no local build, image missing, build declined: nothing built or started",
     "install.bat over an existing install - image mode, image missing, user builds: .env loses BLACKVAULT_IMAGE only after the start, keeps image mode",
     "install.bat - a new install whose .env cannot be written after the start: says so, still waits for health and prints the summary, exits 1",
     "install.bat - ZIP install (no .git) writes build mode",
     "update.bat - build mode unchanged: builds with --pull, starts with up -d, .env byte-identical, history records build@sha",
+    "update.bat - a BLACKVAULT_IMAGE left in .env does not name the local build: build and up get blackvault:local",
     "update.bat - an unknown option stops: nothing rebuilt or restarted",
     "update.bat - image mode pins the pulled HEAD: BLACKVAULT_IMAGE rewritten, pulled, started without building",
     "update.bat - history line records from and to",

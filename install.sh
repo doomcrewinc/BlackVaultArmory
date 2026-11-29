@@ -100,7 +100,22 @@ if [ -f ".env" ]; then
     ensure_encryption_key || exit 1
     EXISTING_IMAGE=$(env_value BLACKVAULT_IMAGE)
     # Image mode with no BLACKVAULT_IMAGE: the last update built locally
-    # (the image was not published yet); that build is started as it is.
+    # (the image was not published yet), and that build is started as it
+    # is. With no local build to start (a first install that stopped at
+    # "Build locally instead?", or a removed image), the image of the
+    # checked-out commit is pinned and pulled as below, so Compose does
+    # not build one the user did not ask for.
+    if [ "$EXISTING_SOURCE" = "image" ] && [ -z "$EXISTING_IMAGE" ] &&
+      ! docker image inspect "$BV_LOCAL_IMAGE" >/dev/null 2>&1; then
+      if ! { [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; } ||
+        ! EXISTING_IMAGE=$(bv_image_ref "$(git rev-parse HEAD)") || [ -z "$EXISTING_IMAGE" ]; then
+        echo "ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE, there is no local"
+        echo "       build to start, and the image for this checkout could not be worked out."
+        echo "       Nothing was changed."
+        exit 1
+      fi
+      echo "No local build to start: using the published image of this checkout."
+    fi
     if [ "$EXISTING_SOURCE" = "image" ] && [ -n "$EXISTING_IMAGE" ]; then
       echo "Image: $EXISTING_IMAGE"
       bv_pull_or_build "$EXISTING_IMAGE" || exit 1
@@ -112,8 +127,10 @@ if [ -f ".env" ]; then
       fi
       exit 0
     fi
+    # Build mode, or image mode starting its local build: the local build
+    # tag, even when .env still names a published image.
     echo "Starting with existing configuration..."
-    $COMPOSE up -d
+    BLACKVAULT_IMAGE="$BV_LOCAL_IMAGE" $COMPOSE up -d
     exit 0
   fi
 fi

@@ -253,6 +253,32 @@ describe("update.sh in build mode", () => {
     expect(r.out).toContain(`build@${before} -> build@${after}`);
   });
 
+  it("a BLACKVAULT_IMAGE left in .env does not name the local build: build and up get blackvault:local", async () => {
+    const work = cloneWithLines();
+    const env = install(work, ["BLACKVAULT_SOURCE=build", `BLACKVAULT_IMAGE=${OLD_REF}`]);
+    advance("develop");
+    const r = await run(work, "");
+    expect(r.code, r.out).toBe(0);
+    expect(envFile(work)).toBe(env);
+    const c = callLines(r.calls);
+    expect(c[c.indexOf("compose build --pull") + 1]).toBe("BUILD-IMAGE=[blackvault:local]");
+    expect(c[c.indexOf("compose up -d") + 1]).toBe("ENV-IMAGE=[blackvault:local]");
+    expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
+    expect(c.join("\n")).not.toContain(OLD_REF);
+  });
+
+  it("image mode on a folder that is not a git checkout: says to set build mode and remove BLACKVAULT_IMAGE, nothing changed", async () => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    const env = install(dir, ["BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${OLD_REF}`]);
+    const r = await run(dir, "");
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("Set BLACKVAULT_SOURCE=build");
+    expect(r.out).toContain("and remove the BLACKVAULT_IMAGE line in .env to build from source.");
+    expect(envFile(dir)).toBe(env);
+    expect(actions(r.calls)).toEqual([]);
+  });
+
   it("absent BLACKVAULT_LINE stays on the checked-out branch", async () => {
     const work = cloneWithLines();
     git(work, "switch", "-q", "master");

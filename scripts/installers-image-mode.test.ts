@@ -133,6 +133,7 @@ esac
 case "$*" in
   "compose version --short") echo 2.30.1 ;;
   "compose ps"*) echo "Up 3 seconds (healthy)" ;;
+  "image inspect"*) [ -z "\${BV_STUB_NO_LOCAL_IMAGE:-}" ] || exit 1 ;;
 esac
 exit 0
 `,
@@ -446,9 +447,53 @@ describe("install.sh over an existing install", () => {
     expect(r.code, r.out).toBe(0);
     expect(envFile(work)).toBe(env);
     const c = callLines(r.calls);
+    expect(c).toContain("image inspect blackvault:local");
     expect(c).toContain("compose up -d");
-    expect(c).toContain("ENV-IMAGE=[]");
+    expect(c).toContain("ENV-IMAGE=[blackvault:local]");
     expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
+  });
+
+  it("image mode without BLACKVAULT_IMAGE and no local build: pins HEAD, pulls it, starts it without building", async () => {
+    const work = cloneWithLines();
+    existingInstall(work, ["BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image"]);
+    const ref = `${REPO}:${tagOf(work, "HEAD")}`;
+    const url = await registry(200);
+    const r = await run(work, "", { BV_REGISTRY_URL: url, BV_STUB_NO_LOCAL_IMAGE: "1" });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("No local build to start: using the published image of this checkout.");
+    const c = callLines(r.calls);
+    expect(c).toContain(`PULL-IMAGE=[${ref}]`);
+    expect(c).toContain("compose up -d --no-build");
+    expect(c).toContain(`ENV-IMAGE=[${ref}]`);
+    expect(c.filter((l) => l.startsWith("compose build"))).toEqual([]);
+    expect(envLines(work)).toContain(`BLACKVAULT_IMAGE=${ref}`);
+    expect(envLines(work)).toContain("BLACKVAULT_SOURCE=image");
+  });
+
+  it("image mode without BLACKVAULT_IMAGE, no local build, image missing, build declined: nothing built or started", async () => {
+    const work = cloneWithLines();
+    const env = existingInstall(work, ["BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image"]);
+    const url = await registry(404);
+    const r = await run(work, "n\n", { BV_REGISTRY_URL: url, BV_STUB_NO_LOCAL_IMAGE: "1" });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("is not published yet");
+    expect(r.out).toContain("Nothing was started.");
+    expect(envFile(work)).toBe(env);
+    const c = callLines(r.calls);
+    expect(c.filter((l) => l.startsWith("compose up") || l.startsWith("compose build"))).toEqual([]);
+  });
+
+  it("image mode without BLACKVAULT_IMAGE, no local build, not a git checkout: stops, nothing started", async () => {
+    const work = cloneWithLines();
+    fs.rmSync(path.join(work, ".git"), { recursive: true, force: true });
+    const env = existingInstall(work, ["BLACKVAULT_SOURCE=image"]);
+    const r = await run(work, "", { BV_STUB_NO_LOCAL_IMAGE: "1" });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("there is no local");
+    expect(r.out).toContain("Nothing was changed.");
+    expect(envFile(work)).toBe(env);
+    const c = callLines(r.calls);
+    expect(c.filter((l) => l.startsWith("compose up") || l.startsWith("compose build") || l.startsWith("compose pull"))).toEqual([]);
   });
 
   it("image mode, image missing, user builds: .env loses BLACKVAULT_IMAGE only after the start, keeps image mode", async () => {
@@ -513,6 +558,17 @@ describe("install.sh over an existing install", () => {
     expect(envFile(work)).toBe(env);
     const c = callLines(r.calls);
     expect(c).toContain("compose up -d");
+    expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
+  });
+
+  it("build mode with a leftover BLACKVAULT_IMAGE: starts the local build tag, not the published name", async () => {
+    const work = cloneWithLines();
+    existingInstall(work, ["BLACKVAULT_SOURCE=build", `BLACKVAULT_IMAGE=${REPO}:2026.1.2-abcdef0`]);
+    const r = await run(work, "");
+    expect(r.code, r.out).toBe(0);
+    const c = callLines(r.calls);
+    expect(c).toContain("compose up -d");
+    expect(c).toContain("ENV-IMAGE=[blackvault:local]");
     expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
   });
 });
