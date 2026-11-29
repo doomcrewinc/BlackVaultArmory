@@ -5,9 +5,18 @@ name: Publish image
 #
 #   develop  ->  :develop  + :<calver>-<sha7>
 #
-# The immutable :<calver>-<sha7> is pushed by EVERY build, so any deploy can be
-# pinned to an exact commit and rolled back to one. :develop is only an alias
-# for "current" on that line.
+# Every commit gets the immutable :<calver>-<sha7>, so any deploy can be pinned
+# to an exact commit and rolled back to one. :develop is only an alias for
+# "current" on that line.
+#
+# A pinned tag is written once. Installs pin it, and promote.yml points
+# :latest at the digest it named when it was tested, so new bytes under an
+# existing pinned tag would reach installs untested. Before anything is
+# built, and again right before the tags are pushed,
+# scripts/ci/check-pinned-tag-free.sh asks the registry: a tag that is
+# already published, or a registry that cannot say, fails the run and pushes
+# no tag. A commit that never got its image (a skipped run, below) still
+# publishes on a re-run.
 #
 # A build never pushes :latest. That tag moves only when promote.yml re-tags a
 # develop image that has passed its tests, so master (and every install on the
@@ -42,8 +51,9 @@ on:
 # Known and accepted: GitHub cancels a *pending* run when a newer one queues
 # behind the same group, so a third merge landing while the first is still
 # building can skip the middle commit's image. Nothing half-pushed is ever
-# cancelled, `develop` always ends up on the newest build, and a skipped commit
-# can be published by re-running its workflow run from the Actions tab.
+# cancelled, and a skipped commit can be published by re-running its workflow
+# run from the Actions tab. Such a re-run also moves :develop to that older
+# commit until the next merge publishes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -85,6 +95,15 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           GITHUB_SHA: ${{ github.sha }}
         run: bash scripts/ci/derive-image-tags.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
+
+      # Refused here, before either build pushes anything, when the pinned
+      # tag is already published or the registry cannot say. The tags reach
+      # the script as an argument taken from the environment, never as
+      # script text.
+      - name: Check that the pinned tag is not published yet
+        env:
+          TAGS: ${{ steps.ver.outputs.tags }}
+        run: bash scripts/ci/check-pinned-tag-free.sh "${TAGS}"
 
       # The image name without a tag, for the pushes by digest: the first tag
       # line with its ":<tag>" removed.
@@ -183,8 +202,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      # For the checkout of scripts/ci/check-pinned-tag-free.sh.
+      contents: read
       packages: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Asked again right before the push. "Re-run this job" on a build job
+      # re-runs that build and this job, not prepare, so prepare's check
+      # alone would let such a re-run push new bytes under the tag.
+      - name: Check that the pinned tag is not published yet
+        env:
+          TAGS: ${{ needs.prepare.outputs.tags }}
+        run: bash scripts/ci/check-pinned-tag-free.sh "${TAGS}"
+
       - name: Collect the two digests
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:

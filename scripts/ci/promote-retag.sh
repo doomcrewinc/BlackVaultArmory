@@ -12,9 +12,11 @@
 #
 # The second argument is the digest promote.yml's gate job recorded for the
 # pinned tag when it checked the image. The tag is read from the registry
-# again here and must still name that digest: a re-run of publish.yml can
-# re-push the same <calver>-<sha7> tag with new bytes, and those bytes were
-# not what the gate (or the tests after it) looked at. When it still matches,
+# again here and must still name that digest. publish.yml does not push over
+# a published pinned tag (scripts/ci/check-pinned-tag-free.sh), but the
+# registry does not enforce that: anything with write access to the package
+# can push the tag again, and bytes pushed after the gate were not what the
+# gate (or the tests after it) looked at. When it still matches,
 # `latest` is created from <repo>@<expected digest>, so it names exactly the
 # manifest that was checked. A build never pushes `latest`
 # (scripts/ci/derive-image-tags.sh).

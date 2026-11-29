@@ -532,8 +532,12 @@ releases.
 | Push to any other branch, including `master` | Nothing is published |
 | `promote.yml` run (manual, `dry_run` off) | `master` fast-forwards to a `develop` commit, and `:latest` is pointed at that commit's existing `:<calver>-<sha7>` manifest |
 
-Every build pushes the immutable `:<calver>-<sha7>`, so any deploy can be pinned to an exact
-commit and rolled back to one. `.github/workflows/publish.yml` builds `linux/amd64` and
+Every commit gets the immutable `:<calver>-<sha7>`, so any deploy can be pinned to an exact
+commit and rolled back to one. It is written once: `scripts/ci/check-pinned-tag-free.sh` asks the
+registry before the builds and again before the tags are pushed, and a tag that is already
+published, or a registry that cannot say, fails the run with no tag pushed. Re-running the run of
+a commit that already has its image therefore fails; re-running one that never got it publishes
+it. The check asks anonymously, as installs do, so the package must be public. `.github/workflows/publish.yml` builds `linux/amd64` and
 `linux/arm64`, each on a runner of its own architecture (no emulation), then one last job ties the
 two images into a manifest list and writes the tags. Every job has a time limit, so a build that
 hangs fails instead of holding up the merges queued behind it.
