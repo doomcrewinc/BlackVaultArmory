@@ -1,6 +1,6 @@
 # Distribution: installs run the published image
 
-Date: 2026-11-28. Status: awaiting the user's approval.
+Date: 2026-11-28. Status: approved by the user 2026-11-28.
 
 ## Goal
 
