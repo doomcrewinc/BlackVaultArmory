@@ -622,6 +622,10 @@ on `master` that is not on `develop` stops every later promotion (`master` can n
 fast-forward) until `develop` has merged `master`. Promoting a commit also ships every commit
 before it on `develop`, so a fix ships together with whatever precedes it there.
 
+That is why work is merged to `develop` only when it is ready to ship. When something that is not
+ready sits ahead of an urgent fix anyway, revert it on `develop` (a PR like any other), promote,
+then re-apply it.
+
 ## Syncing with upstream
 
 ```bash
