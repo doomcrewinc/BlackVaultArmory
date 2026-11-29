@@ -74,7 +74,12 @@ bv_is_image_tag() {
 #         image is not published).
 # Exit 2: cannot tell — token failure, 5xx, 429, network error, bad JSON.
 #         The reason is on stderr.
+# Sets BV_IMAGE_DIGEST to sha256:<hex> of the manifest list it checked (a
+# registry digest is the sha256 of the manifest bytes it serves) on exit 0,
+# and to empty otherwise. Prints nothing on stdout.
+# shellcheck disable=SC2034 # BV_IMAGE_DIGEST is read by the caller.
 bv_image_published() {
+  BV_IMAGE_DIGEST=""
   local ref="$1"
   local base="${BV_REGISTRY_URL:-https://ghcr.io}"
   local tmax="${BV_CURL_TIMEOUT:-20}"
@@ -127,6 +132,12 @@ bv_image_published() {
     if jq -e '[.manifests[]?.platform | select(.os == "linux") | .architecture]
               | (index("amd64") != null) and (index("arm64") != null)' \
       "$manbody" >/dev/null 2>&1; then
+      if ! BV_IMAGE_DIGEST="sha256:$(bv_sha256_file "$manbody")"; then
+        BV_IMAGE_DIGEST=""
+        echo "image-ref: cannot compute the manifest digest" >&2
+        rm -rf "$tmp"
+        return 2
+      fi
       rm -rf "$tmp"
       return 0
     fi
@@ -144,6 +155,19 @@ bv_image_published() {
     return 2
     ;;
   esac
+}
+
+# bv_sha256_file <file> -> the lowercase hex sha256 of <file>'s bytes.
+bv_sha256_file() {
+  local out
+  if command -v sha256sum >/dev/null 2>&1; then
+    out="$(sha256sum <"$1")" || return 1
+  else
+    out="$(shasum -a 256 <"$1")" || return 1
+  fi
+  out="${out%% *}"
+  [[ "$out" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$out"
 }
 
 # ---------------------------------------------------------------------------

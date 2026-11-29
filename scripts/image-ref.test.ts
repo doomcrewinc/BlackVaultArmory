@@ -4,6 +4,7 @@
  * The registry is a local http server reached through BV_REGISTRY_URL.
  */
 import { spawn, spawnSync } from "child_process";
+import crypto from "crypto";
 import http from "http";
 import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -134,6 +135,35 @@ describe("bv_image_published", () => {
     expect(manifestHits[0].accept).toContain(
       "application/vnd.docker.distribution.manifest.list.v2+json",
     );
+  });
+
+  it("published sets BV_IMAGE_DIGEST to the sha256 of the manifest bytes served", async () => {
+    const body = index(["amd64", "arm64"]);
+    const url = await registry(() => ({ status: 200, body }));
+    const r = await sourced(
+      `BV_IMAGE_DIGEST=stale; bv_image_published "${IMAGE}:t1"; echo "rc=$? d=$BV_IMAGE_DIGEST"`,
+      { BV_REGISTRY_URL: url },
+    );
+    const want = "sha256:" + crypto.createHash("sha256").update(body).digest("hex");
+    expect(r.out.trim()).toBe(`rc=0 d=${want}`);
+  });
+
+  it.each([
+    ["absent", { status: 404 }],
+    ["one architecture", { status: 200, body: index(["amd64"]) }],
+    ["an error", { status: 500 }],
+  ])("%s leaves BV_IMAGE_DIGEST empty", async (_n, reply) => {
+    const url = await registry(() => reply as Reply);
+    const r = await sourced(
+      `BV_IMAGE_DIGEST=stale; bv_image_published "${IMAGE}:t1"; echo "d=$BV_IMAGE_DIGEST"`,
+      { BV_REGISTRY_URL: url },
+    );
+    expect(r.out.trim()).toBe("d=");
+  });
+
+  it("prints nothing on stdout when published", async () => {
+    const url = await registry(() => ({ status: 200, body: index(["amd64", "arm64"]) }));
+    expect((await check(url)).out).toBe("");
   });
 
   it("index with amd64 only is not published (1)", async () => {

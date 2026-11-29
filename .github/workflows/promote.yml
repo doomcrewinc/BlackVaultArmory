@@ -7,13 +7,16 @@ name: Promote
 #
 # publish.yml has already built and pushed <calver>-<sha7> for every develop
 # commit. This workflow moves master to one of those commits and points
-# :latest at the SAME manifest, so the latest line runs exactly the bytes that
-# were tested. Every other step here exists to REFUSE to do that.
+# :latest at the manifest digest the gate checked, so the latest line runs
+# exactly the bytes that were checked. Every other step here exists to REFUSE
+# to do that.
 #
 #   gate      fetch; master must fast-forward to the commit; CI green on that
-#             exact commit; its image published with both architectures
+#             exact commit; its image published with both architectures, and
+#             that manifest's digest recorded (output image_digest)
 #   promote   fast-forward master (skipped on a dry run)
-#   retag     point :latest at the pinned tag's digest (scripts/ci/promote-retag.sh)
+#   retag     point :latest at image_digest (scripts/ci/promote-retag.sh),
+#             refusing if the pinned tag has been re-pushed since the gate
 #
 # A job that comes between gate and promote lists gate in its `needs:` and is
 # added to promote's `needs:`; promote then runs only when it succeeded.
@@ -96,6 +99,9 @@ jobs:
       target_sha: ${{ steps.ancestry.outputs.head_sha }}
       version: ${{ steps.image.outputs.version }}
       image_ref: ${{ steps.image.outputs.ref }}
+      # sha256:<64 hex> of the manifest list gate 3 checked. Later jobs use
+      # this digest, not the tag: the tag can be re-pushed, the digest cannot.
+      image_digest: ${{ steps.image.outputs.digest }}
       upgrade_from: ${{ steps.inputs.outputs.upgrade_from }}
 
     env:
@@ -178,7 +184,8 @@ jobs:
       # manifest list with linux/amd64 and linux/arm64. The ref comes from
       # bv_image_ref, the function installs use to pick the image they pull,
       # so the image checked here is the image an install on this commit runs.
-      # "Cannot tell" (registry error) refuses too.
+      # "Cannot tell" (registry error) refuses too. The digest of the manifest
+      # list it checked becomes the image_digest output.
       - name: Refuse unless the commit's image is published
         id: image
         if: steps.ancestry.outputs.nothing != 'true'
@@ -202,9 +209,15 @@ jobs:
               exit 1
               ;;
           esac
+          if ! [[ "${BV_IMAGE_DIGEST:-}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::refusing to promote: no usable digest was recorded for $ref."
+            exit 1
+          fi
+          echo "$ref is $BV_IMAGE_DIGEST"
           {
             echo "ref=$ref"
             echo "version=$version"
+            echo "digest=$BV_IMAGE_DIGEST"
           } >>"$GITHUB_OUTPUT"
 
       # Written BEFORE anything is pushed, so a run that fails later still says
@@ -217,6 +230,7 @@ jobs:
           AHEAD: ${{ steps.ancestry.outputs.ahead }}
           VERSION: ${{ steps.image.outputs.version }}
           IMAGE_REF: ${{ steps.image.outputs.ref }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           UPGRADE_FROM: ${{ steps.inputs.outputs.upgrade_from }}
           CI_RUN_URL: ${{ steps.ci.outputs.run_url }}
           CI_RUN_NUMBER: ${{ steps.ci.outputs.run_number }}
@@ -286,6 +300,9 @@ jobs:
   retag:
     name: Re-tag the image as latest
     needs: [gate, promote]
+    # The same condition as promote, stated again rather than inherited from
+    # the needs chain, so an always() added later cannot re-tag on a dry run.
+    if: needs.gate.outputs.nothing != 'true' && !inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -314,19 +331,21 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
       # master already points at the commit. If this step fails, re-running
-      # this job alone repeats the re-tag; it changes nothing else.
-      - name: Point latest at the pinned image's digest
+      # this job alone repeats the re-tag; it changes nothing else. It refuses
+      # when the pinned tag no longer names the digest the gate checked.
+      - name: Point latest at the digest the gate checked
         id: retag
         env:
           IMAGE_REF: ${{ needs.gate.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.gate.outputs.image_digest }}
         run: |
           set -euo pipefail
-          bash scripts/ci/promote-retag.sh "${IMAGE_REF}"
+          bash scripts/ci/promote-retag.sh "${IMAGE_REF}" "${IMAGE_DIGEST}"
 
       - name: Report the re-tag
         env:
           IMAGE_REF: ${{ needs.gate.outputs.image_ref }}
-          DIGEST: ${{ steps.retag.outputs.digest }}
+          DIGEST: ${{ needs.gate.outputs.image_digest }}
         run: |
           echo "- \`latest\` is now \`${DIGEST}\`, the manifest of \`${IMAGE_REF}\`." >>"$GITHUB_STEP_SUMMARY"
 

@@ -68,6 +68,7 @@ const envFor = (base: string, head: string, over: Record<string, string> = {}) =
   AHEAD: "2",
   VERSION: "2026.9.26-81f8b3a",
   IMAGE_REF: `${IMAGE}:2026.9.26-81f8b3a`,
+  IMAGE_DIGEST: `sha256:${"ab12".repeat(16)}`,
   UPGRADE_FROM: "",
   CI_RUN_URL: "https://github.com/doomcrewinc/BlackVaultArmory/actions/runs/36250584621",
   CI_RUN_NUMBER: "10",
@@ -110,6 +111,10 @@ describe("the dry run says nothing happened", () => {
     expect(r.out).not.toContain("Publish image");
   });
 
+  it("names the digest the gate checked", () => {
+    expect(r.out).toContain(`| Digest | \`sha256:${"ab12".repeat(16)}\` |`);
+  });
+
   it("names current master as the upgrade start point when none was given", () => {
     expect(r.out).toContain("| Upgrade test from | current `master` |");
   });
@@ -137,7 +142,7 @@ describe("nothing to promote says so and nothing else", () => {
 
   it("does not describe a promotion", () => {
     expect(r.out).not.toContain("DRY RUN");
-    expect(r.out).not.toContain("Fast-forwarded");
+    expect(r.out).not.toContain("fast-forward `");
     expect(r.out).not.toContain("would re-tag");
     expect(r.out).not.toContain("re-tags");
     expect(r.out).not.toContain("### Commits");
@@ -150,7 +155,9 @@ describe("a real promotion says what moved", () => {
 
   it("names the fast-forward and both shas", () => {
     expect(r.out).toContain("## Promote — develop → master");
-    expect(r.out).toContain(`Fast-forwarded \`master\` from \`${base.slice(0, 7)}\` to \`${head.slice(0, 7)}\``);
+    expect(r.out).toContain(`Will fast-forward \`master\` from \`${base.slice(0, 7)}\` to \`${head.slice(0, 7)}\``);
+    // Written before the push: it must not claim the push already happened.
+    expect(r.out).not.toContain("Fast-forwarded");
   });
 
   it("does not claim a dry run", () => {

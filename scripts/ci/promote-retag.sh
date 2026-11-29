@@ -2,24 +2,30 @@
 #
 # promote-retag.sh — point :latest at the manifest a pinned tag already names.
 #
-#   bash scripts/ci/promote-retag.sh ghcr.io/doomcrewinc/blackvaultarmory:2026.9.26-81f8b3a
+#   bash scripts/ci/promote-retag.sh ghcr.io/doomcrewinc/blackvaultarmory:2026.9.26-81f8b3a sha256:<64 hex>
 #
 # .github/workflows/promote.yml runs it after master has been fast-forwarded
 # to the commit that pinned tag was built from; scripts/ci/promote-retag.test.ts
 # executes it against a stub docker.
 #
-# This is the only place the tag `latest` is written. Nothing is built: the
-# digest of <repo>:<calver>-<sha7> is read from the registry, and the
-# `latest` tag is created from <repo>@<digest>, so it names byte-for-byte the
-# manifest (both architectures) that publish.yml pushed and the promotion
-# tested. A build never pushes it (scripts/ci/derive-image-tags.sh).
+# This is the only place the tag `latest` is written. Nothing is built.
 #
-# The argument must be exactly <repo>:<calver>-<sha7>, where <repo> is
-# BV_IMAGE_REPO (default ghcr.io/doomcrewinc/blackvaultarmory). Anything else
-# — a floating tag, another repository, a digest reference, two arguments —
-# is refused before docker is called at all.
+# The second argument is the digest promote.yml's gate job recorded for the
+# pinned tag when it checked the image. The tag is read from the registry
+# again here and must still name that digest: a re-run of publish.yml can
+# re-push the same <calver>-<sha7> tag with new bytes, and those bytes were
+# not what the gate (or the tests after it) looked at. When it still matches,
+# `latest` is created from <repo>@<expected digest>, so it names exactly the
+# manifest that was checked. A build never pushes `latest`
+# (scripts/ci/derive-image-tags.sh).
 #
-# After the create, `latest` is read back and must name the same digest.
+# The first argument must be exactly <repo>:<calver>-<sha7>, where <repo> is
+# BV_IMAGE_REPO (default ghcr.io/doomcrewinc/blackvaultarmory), and the second
+# exactly sha256:<64 lowercase hex>. Anything else — a floating tag, another
+# repository, a digest reference, a missing or extra argument — is refused
+# before docker is called at all.
+#
+# After the create, `latest` is read back and must name the expected digest.
 #
 # The caller is logged in to the registry with write access to the package.
 #
@@ -29,8 +35,9 @@
 #   GITHUB_OUTPUT   when set, gets digest=<sha256:...>
 #
 # EXIT CODES
-#   0  latest names the pinned tag's digest
-#   1  refused, or docker failed, or the digest could not be read or did not match
+#   0  latest names the expected digest
+#   1  refused, the pinned tag moved, docker failed, or a digest could not be
+#      read or did not match
 #
 set -euo pipefail
 
@@ -53,10 +60,10 @@ digest_of() {
 
 main() {
   local repo="${BV_IMAGE_REPO:-ghcr.io/doomcrewinc/blackvaultarmory}"
-  local ref="${1:-}" tag digest now
+  local ref="${1:-}" digest="${2:-}" tag current now
 
-  if [ "$#" -ne 1 ]; then
-    echo "::error::refusing to re-tag: usage: promote-retag.sh <repo>:<calver>-<sha7>" >&2
+  if [ "$#" -ne 2 ]; then
+    echo "::error::refusing to re-tag: usage: promote-retag.sh <repo>:<calver>-<sha7> sha256:<digest>" >&2
     return 1
   fi
   tag="${ref#"$repo:"}"
@@ -64,9 +71,17 @@ main() {
     echo "::error::refusing to re-tag '$ref': it is not $repo:<calver>-<sha7>" >&2
     return 1
   fi
+  if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "::error::refusing to re-tag: the expected digest is not sha256:<64 lowercase hex>" >&2
+    return 1
+  fi
 
-  digest="$(digest_of "$ref")" || return 1
-  echo "$ref is $digest"
+  current="$(digest_of "$ref")" || return 1
+  if [ "$current" != "$digest" ]; then
+    echo "::error::refusing to re-tag: $ref is now $current, but the gate checked $digest. The tag was re-pushed after the gate; run the promotion again." >&2
+    return 1
+  fi
+  echo "$ref is still $digest"
 
   "$DOCKER" buildx imagetools create --tag "$repo:latest" "$repo@$digest"
 

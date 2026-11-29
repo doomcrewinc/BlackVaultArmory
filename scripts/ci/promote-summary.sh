@@ -21,6 +21,7 @@
 #   AHEAD          how many commits that is
 #   VERSION        <calver>-<sha7> of that commit (bv_image_tag)
 #   IMAGE_REF      its published image, <repo>:<calver>-<sha7> (bv_image_ref)
+#   IMAGE_DIGEST   the manifest digest the gate checked (bv_image_published)
 #   UPGRADE_FROM   the tag the upgrade test starts from; empty = current master
 #   CI_RUN_URL / CI_RUN_NUMBER / CI_CONCLUSION   from check-ci-green.sh
 #   PROMOTE_REPO   owner/name, for links
@@ -38,6 +39,7 @@ set -euo pipefail
 : "${AHEAD:=0}"
 : "${VERSION:=}"
 : "${IMAGE_REF:=}"
+: "${IMAGE_DIGEST:=}"
 : "${UPGRADE_FROM:=}"
 : "${CI_RUN_URL:=}"
 : "${CI_RUN_NUMBER:=}"
@@ -65,7 +67,8 @@ main() {
   else
     echo "## Promote — $SOURCE_BRANCH → $TARGET_BRANCH"
     echo ""
-    echo "Fast-forwarded \`$TARGET_BRANCH\` from \`$base7\` to \`$head7\`."
+    # Written before the push; the promote job reports when it happened.
+    echo "Will fast-forward \`$TARGET_BRANCH\` from \`$base7\` to \`$head7\`."
   fi
   echo ""
 
@@ -75,6 +78,7 @@ main() {
   echo "|---|---|"
   echo "| Commit | \`$head7\` ${subject:-—} |"
   echo "| Version | \`${VERSION:-—}\` |"
+  echo "| Digest | \`${IMAGE_DIGEST:-—}\` |"
   echo "| Commits promoted | $AHEAD (\`$base7\` → \`$head7\`) |"
   if [ -n "$UPGRADE_FROM" ]; then
     echo "| Upgrade test from | \`$UPGRADE_FROM\` |"

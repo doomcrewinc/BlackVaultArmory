@@ -78,7 +78,7 @@ const creates = (calls: string[][]) => calls.filter((c) => c.slice(0, 3).join(" 
 
 describe("a pinned ref is re-tagged as latest by digest", () => {
   it("resolves the digest, then makes one create call from it", () => {
-    const r = retag([PINNED]);
+    const r = retag([PINNED, DIGEST]);
     expect(r.code).toBe(0);
     expect(r.calls[0]).toEqual(["buildx", "imagetools", "inspect", "--format", "{{json .Manifest}}", PINNED]);
     expect(creates(r.calls)).toEqual([
@@ -88,12 +88,12 @@ describe("a pinned ref is re-tagged as latest by digest", () => {
   });
 
   it("checks afterwards that latest names the same digest", () => {
-    const r = retag([PINNED]);
+    const r = retag([PINNED, DIGEST]);
     expect(r.calls.at(-1)).toEqual(["buildx", "imagetools", "inspect", "--format", "{{json .Manifest}}", `${IMAGE}:latest`]);
   });
 
   it("fails when latest does not name that digest afterwards", () => {
-    const r = retag([PINNED], { STUB_LATEST_DIGEST: OTHER_DIGEST });
+    const r = retag([PINNED, DIGEST], { STUB_LATEST_DIGEST: OTHER_DIGEST });
     expect(r.code).toBe(1);
     expect(r.err).toContain(OTHER_DIGEST);
   });
@@ -103,12 +103,12 @@ describe("a pinned ref is re-tagged as latest by digest", () => {
     tmpDirs.push(s);
     const out = path.join(s, "out");
     fs.writeFileSync(out, "");
-    expect(retag([PINNED], { GITHUB_OUTPUT: out }).code).toBe(0);
+    expect(retag([PINNED, DIGEST], { GITHUB_OUTPUT: out }).code).toBe(0);
     expect(fs.readFileSync(out, "utf8")).toContain(`digest=${DIGEST}`);
   });
 
   it("honours BV_IMAGE_REPO", () => {
-    const r = retag(["example.test/x/y:2026.9.26-81f8b3a"], { BV_IMAGE_REPO: "example.test/x/y" });
+    const r = retag(["example.test/x/y:2026.9.26-81f8b3a", DIGEST], { BV_IMAGE_REPO: "example.test/x/y" });
     expect(r.code).toBe(0);
     expect(creates(r.calls)[0].slice(3)).toEqual(["--tag", "example.test/x/y:latest", `example.test/x/y@${DIGEST}`]);
   });
@@ -133,7 +133,7 @@ describe("anything that is not a pinned ref of this image is refused", () => {
     [`${IMAGE}`],
     [""],
   ])("%j: exit 1, docker never called", (ref) => {
-    const r = retag([ref]);
+    const r = retag([ref, DIGEST]);
     expect(r.code).toBe(1);
     expect(r.calls).toEqual([]);
     expect(r.err).toContain("refusing");
@@ -145,16 +145,47 @@ describe("anything that is not a pinned ref of this image is refused", () => {
     expect(r.calls).toEqual([]);
   });
 
-  it("two arguments: exit 1, docker never called", () => {
-    const r = retag([PINNED, PINNED]);
+  it("one argument (no expected digest): exit 1, docker never called", () => {
+    const r = retag([PINNED]);
     expect(r.code).toBe(1);
     expect(r.calls).toEqual([]);
+  });
+
+  it("three arguments: exit 1, docker never called", () => {
+    const r = retag([PINNED, DIGEST, DIGEST]);
+    expect(r.code).toBe(1);
+    expect(r.calls).toEqual([]);
+  });
+
+  it.each(["", "sha256:abc", `sha256:${"AB12".repeat(16)}`, `md5:${"0".repeat(64)}`, `${DIGEST}\n${DIGEST}`, PINNED])(
+    "expected digest %j: exit 1, docker never called",
+    (d) => {
+      const r = retag([PINNED, d]);
+      expect(r.code).toBe(1);
+      expect(r.calls).toEqual([]);
+      expect(r.err).toContain("refusing");
+    },
+  );
+});
+
+describe("the tag moved since the gate", () => {
+  it("pinned tag now names another digest: exit 1, zero create calls", () => {
+    const r = retag([PINNED, OTHER_DIGEST]);
+    expect(r.code).toBe(1);
+    expect(creates(r.calls)).toEqual([]);
+    expect(r.err).toContain(OTHER_DIGEST);
+    expect(r.err).toContain(DIGEST);
+  });
+
+  it("creates from the expected digest, not from the tag", () => {
+    const r = retag([PINNED, DIGEST]);
+    expect(creates(r.calls)[0].at(-1)).toBe(`${IMAGE}@${DIGEST}`);
   });
 });
 
 describe("an unusable digest stops before the create", () => {
   it("inspect failing: non-zero, no create", () => {
-    const r = retag([PINNED], { STUB_INSPECT_FAIL: "1" });
+    const r = retag([PINNED, DIGEST], { STUB_INSPECT_FAIL: "1" });
     expect(r.code).not.toBe(0);
     expect(creates(r.calls)).toEqual([]);
   });
@@ -162,7 +193,7 @@ describe("an unusable digest stops before the create", () => {
   it.each(["", "sha256:abc", "md5:" + "0".repeat(64), `sha256:${"G".repeat(64)}`])(
     "digest %j: exit 1, no create",
     (d) => {
-      const r = retag([PINNED], { STUB_DIGEST: d });
+      const r = retag([PINNED, DIGEST], { STUB_DIGEST: d });
       expect(r.code).toBe(1);
       expect(creates(r.calls)).toEqual([]);
     },
