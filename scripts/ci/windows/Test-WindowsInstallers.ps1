@@ -4210,12 +4210,12 @@ function New-LineClone([string]$Name, [switch]$MasterWithoutImageRef) {
   if (-not $text.Contains($anchor)) { throw "install.bat has no cd /d line for the marker" }
   [IO.File]::WriteAllText($inst, $text.Replace($anchor, $anchor + "echo $MasterMarker`r`n"), $latin1)
   & git -C $seed add -A | Out-Null
-  & git -C $seed commit -q -m master | Out-Null
+  & git -C $seed -c user.name=ci -c user.email=ci@example.com commit -q -m master | Out-Null
   & git -C $seed switch -q -c develop | Out-Null
   foreach ($f in $ImageTree) { Copy-RepoFile $f $seed }
   [IO.File]::WriteAllText((Join-Path $seed "develop.txt"), "develop 1`n")
   & git -C $seed add -A | Out-Null
-  & git -C $seed commit -q -m develop | Out-Null
+  & git -C $seed -c user.name=ci -c user.email=ci@example.com commit -q -m develop | Out-Null
   & git init -q --bare $bare | Out-Null
   & git -C $seed push -q $bare master develop 2>&1 | Out-Null
   & git -C $bare symbolic-ref HEAD refs/heads/develop | Out-Null
@@ -4230,7 +4230,7 @@ function Step-Branch([pscustomobject]$Clone, [string]$Branch) {
   & git -C $Clone.Seed switch -q $Branch | Out-Null
   [IO.File]::AppendAllText((Join-Path $Clone.Seed "$Branch.txt"), "$Branch $([guid]::NewGuid())`n")
   & git -C $Clone.Seed add -A | Out-Null
-  & git -C $Clone.Seed commit -q -m "$Branch advanced" | Out-Null
+  & git -C $Clone.Seed -c user.name=ci -c user.email=ci@example.com commit -q -m "$Branch advanced" | Out-Null
   & git -C $Clone.Seed push -q $Clone.Bare $Branch 2>&1 | Out-Null
 }
 
