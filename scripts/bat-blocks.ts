@@ -46,7 +46,7 @@ const TERMINATOR = /^(exit \/b \d+|goto :eof|goto :[A-Za-z_]+_again)$/i;
 
 /** Lines of the text, each WITH its own line ending, so comparisons are byte-exact. */
 export function linesOf(text: string): string[] {
-  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  return text.match(/(?:[^\n]*\n|[^\n]+$)/g) ?? [];
 }
 
 /** A line without its line ending. */
