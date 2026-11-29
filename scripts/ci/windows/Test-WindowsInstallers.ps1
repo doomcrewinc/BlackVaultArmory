@@ -242,7 +242,11 @@ function Invoke-Bat {
     $out = $outTask.Result + $errTask.Result
   } finally {
     $env:PATH = $oldPath
-    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    # An unset variable is removed again, never set to "" (see the tag fixture below).
+    foreach ($k in $saved.Keys) {
+      if ($null -eq $saved[$k]) { Remove-Item -ErrorAction SilentlyContinue "Env:\$k" }
+      else { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
   }
   if ($timedOut) {
     Write-Host "    TIMEOUT $Script did not finish in $TimeoutSeconds s - killed" -ForegroundColor Red
@@ -3119,7 +3123,11 @@ function Invoke-CmdLine([string]$Dir, [string]$Line, [string]$StateAnswer, [int]
     $out = $outTask.Result + $errTask.Result
   } finally {
     $env:PATH = $oldPath
-    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    # An unset variable is removed again, never set to "" (see the tag fixture below).
+    foreach ($k in $saved.Keys) {
+      if ($null -eq $saved[$k]) { Remove-Item -ErrorAction SilentlyContinue "Env:\$k" }
+      else { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
   }
   if ($timedOut) { $out += "`r`n[harness] TIMED OUT after $TimeoutSeconds s; process tree killed`r`n" }
   $stub = if (Test-Path $logFile) { (Get-Content $logFile -Raw) } else { "" }
@@ -4271,7 +4279,13 @@ foreach ($k in $fixtureEnv.Keys) { $savedFx[$k] = [Environment]::GetEnvironmentV
 try {
   $fixture = (& git -C $d commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m "tag fixture" | Out-String).Trim()
 } finally {
-  foreach ($k in $savedFx.Keys) { [Environment]::SetEnvironmentVariable($k, $savedFx[$k]) }
+  # Restore by removing a variable that was unset: PowerShell turns a $null
+  # argument to SetEnvironmentVariable into "", and an empty GIT_AUTHOR_NAME
+  # would make every later commit in this run fail with an empty ident.
+  foreach ($k in $savedFx.Keys) {
+    if ($null -eq $savedFx[$k]) { Remove-Item -ErrorAction SilentlyContinue "Env:\$k" }
+    else { [Environment]::SetEnvironmentVariable($k, $savedFx[$k]) }
+  }
 }
 $lines = [IO.File]::ReadAllText((Join-Path $RepoRoot "install.bat")) -split "`r`n"
 $at = [Array]::IndexOf($lines, ":image_tag")
