@@ -48,35 +48,15 @@ floating_tag_for() {
 # calver_for_commit <sha>
 #
 # CalVer YYYY.M.D from the COMMIT date of <sha>, in UTC, with no leading zeros
-# — byte-for-byte the rule in src/lib/version.ts's calverForDate(), which is
-# what the app itself uses. The test file asserts the two agree.
+# — byte-for-byte the rule in src/lib/version.ts's calverForDate(). The rule
+# lives in scripts/image-ref.sh (bv_calver_for_commit), which installs share
+# so that the tag a build publishes and the tag an install pulls cannot differ.
+# The test file asserts the app's calverForDate() agrees.
 #
-# The commit date, NOT `date -u` at build time. A re-run of a failed workflow,
-# or a rebuild the next morning, must produce the SAME <calver>-<sha7> for the
-# same commit. A wall-clock date would mint a second immutable tag for code
-# that never changed, which is precisely the thing immutable tags exist to
-# prevent.
-#
-# BV_COMMIT_DATE overrides the git lookup (YYYY-MM-DD) so the derivation can be
-# exercised without a repository.
-calver_for_commit() {
-  local sha="$1" iso y m d
-  if [ -n "${BV_COMMIT_DATE:-}" ]; then
-    iso="$BV_COMMIT_DATE"
-  else
-    iso="$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y-%m-%d "$sha")"
-  fi
-
-  y="${iso%%-*}"
-  d="${iso##*-}"
-  m="${iso#*-}"
-  m="${m%%-*}"
-
-  # 10# forces base 10: without it "09" is an invalid octal literal and the
-  # shell aborts. This is also what strips the leading zero that made the old
-  # tag-derived "2026.09.25" disagree with package.json's "2026.9.21".
-  printf '%s.%s.%s\n' "$((10#$y))" "$((10#$m))" "$((10#$d))"
-}
+# BV_COMMIT_DATE overrides the git lookup (YYYY-MM-DD).
+# shellcheck source=../image-ref.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../image-ref.sh"
+calver_for_commit() { bv_calver_for_commit "$@"; }
 
 # ---------------------------------------------------------------------------
 # derive <branch> <sha>
