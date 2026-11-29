@@ -2329,6 +2329,16 @@ Assert ($snaps.Count -eq 1) "a snapshot was taken on the first hop (got: $($snap
 $iStop = Get-CallIndex $r.StubLog "compose stop blackvault"
 $iUp = Get-CallIndex $r.StubLog "compose up -d"
 Assert (($iStop -ge 0) -and ($iUp -gt $iStop)) "snapshot before the new image started (got $iStop, $iUp)"
+# The install was built from source and stays that way: the old script knows
+# nothing of image mode, and this release's resumed run must not move it.
+# (Get-EnvLines is defined further down, so the file is read here.)
+$envText = [IO.File]::ReadAllText((Join-Path $work ".env"))
+Assert ($envText -notmatch "(?m)^BLACKVAULT_SOURCE=") ".env gained no BLACKVAULT_SOURCE"
+Assert ($envText -notmatch "(?m)^BLACKVAULT_IMAGE=") ".env gained no BLACKVAULT_IMAGE"
+Assert ($envText -notmatch "(?m)^BLACKVAULT_LINE=") ".env gained no BLACKVAULT_LINE"
+Assert ($r.StubLog -match "compose build") "the update built the image from source"
+Assert ($r.StubLog -notmatch "compose pull") "nothing was pulled from a registry"
+Assert ($r.StubLog -notmatch "--no-build") "the new image was started with a build, not --no-build"
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario DS1
