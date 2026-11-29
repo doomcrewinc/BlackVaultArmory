@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { SHARED_SUBROUTINES, bare, extractBlock, linesOf } from "./bat-blocks";
 
 /**
  * install.bat and update.bat each carry their own copy of the public-URL
@@ -10,12 +11,10 @@ import { describe, expect, it } from "vitest";
  *
  * Like update-bat-landing-pad.test.ts, it works on the raw file bytes and
  * needs no Windows. Each subroutine is extracted as a block: the contiguous
- * `::` comment lines directly above its `:label`, then every line through
- * the last one before the next blank line. extract() also requires that
- * last line to be an unconditional exit (`exit /b N`, `goto :eof`, or a goto
- * back into the routine's own retry loop). Without that check, a blank line
- * added inside a subroutine would cut the block short, and the test would
- * go on passing while comparing only a fragment.
+ * `::` comment lines directly above its `:label`, through the last line
+ * before the next blank line, which must be an unconditional exit. The list
+ * and the extractor live in scripts/bat-blocks.ts, shared with
+ * scripts/bat-image-mode.test.ts.
  *
  * The URL prompt loop is inline code, not a subroutine. It uses different
  * labels in each file (ask_public_url vs upd_ask_public_url, and a
@@ -30,61 +29,11 @@ const FILES = {
   rotate: readFileSync(path.join(ROOT, "rotate-key.bat")).toString("latin1"),
 } as const;
 
-const SUBROUTINES = [
-  "valid_public_url",
-  "prompt_yes_no",
-  "prompt_trusted_proxies",
-  "show_setup_token",
-  // The field-encryption key (mirrors scripts/encryption-key.sh).
-  "ensure_encryption_key",
-  "health_status",
-  // The .env reader (mirrors scripts/compose-provider.sh) and its callers.
-  "env_value",
-  "provider_from_env",
-  "check_postgres_env",
-  // .env writes (mirror scripts/public-url-prompts.sh).
-  "set_env_value",
-  "remove_env_value",
-  // Published images (mirror scripts/image-ref.sh).
-  "line_branch",
-  "branch_rev",
-  "branch_ready",
-  "image_tag",
-  "image_published",
-  "monotonic_seconds",
-  "wait_for_image",
-  "pull_or_build",
-  "record_image",
-] as const;
+const SUBROUTINES = SHARED_SUBROUTINES;
 
-const TERMINATOR = /^(exit \/b \d+|goto :eof|goto :[A-Za-z_]+_again)$/i;
-
-/** Lines of the file, each WITH its own line ending, so the comparison is byte-exact. */
-function linesOf(text: string): string[] {
-  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-}
-
-const bare = (line: string) => line.replace(/\r?\n$/, "");
-
+/** The block of :label in one of FILES (scripts/bat-blocks.ts cuts it). */
 function extract(fileName: keyof typeof FILES, label: string): string {
-  const lines = linesOf(FILES[fileName]);
-  const at = lines.findIndex((l) => bare(l) === `:${label}`);
-  if (at === -1) throw new Error(`${fileName}.bat has no :${label}`);
-  if (lines.findIndex((l, i) => i > at && bare(l) === `:${label}`) !== -1) {
-    throw new Error(`${fileName}.bat defines :${label} twice`);
-  }
-  let start = at;
-  while (start > 0 && bare(lines[start - 1]).startsWith("::")) start--;
-  let end = at;
-  while (end + 1 < lines.length && bare(lines[end + 1]).trim() !== "") end++;
-  const last = bare(lines[end]);
-  if (!TERMINATOR.test(last)) {
-    throw new Error(
-      `${fileName}.bat :${label} block ends on "${last}", not an unconditional exit - ` +
-        "a blank line inside the subroutine would make this test compare only part of it",
-    );
-  }
-  return lines.slice(start, end + 1).join("");
+  return extractBlock(FILES[fileName], `${fileName}.bat`, label);
 }
 
 /** The inline URL prompt loop, with its two per-file labels replaced by placeholders. */

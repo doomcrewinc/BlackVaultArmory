@@ -21,6 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { IMAGE_SUBROUTINES, bare, extractBlock, linesOf } from "./bat-blocks";
 
 const ROOT = path.resolve(__dirname, "..");
 const raw = (f: string) => fs.readFileSync(path.join(ROOT, f));
@@ -29,40 +30,11 @@ const BAT = { install: text("install.bat"), update: text("update.bat") } as cons
 const SH = { install: text("install.sh"), update: text("update.sh"), imageRef: text("scripts/image-ref.sh") } as const;
 const PS1 = text("scripts/ci/windows/Test-WindowsInstallers.ps1");
 
-const bare = (line: string) => line.replace(/\r?\n$/, "");
-const linesOf = (t: string) => (t.match(/[^\n]*\n|[^\n]+$/g) ?? []);
 const plain = (t: string) => linesOf(t).map(bare);
-
-/** A subroutine block as scripts/bat-shared-subroutines.test.ts cuts it. */
-function block(t: string, label: string): string {
-  const lines = linesOf(t);
-  const at = lines.findIndex((l) => bare(l) === `:${label}`);
-  if (at === -1) throw new Error(`no :${label}`);
-  expect(lines.filter((l) => bare(l) === `:${label}`), `:${label} defined once`).toHaveLength(1);
-  let start = at;
-  while (start > 0 && bare(lines[start - 1]).startsWith("::")) start--;
-  let end = at;
-  while (end + 1 < lines.length && bare(lines[end + 1]).trim() !== "") end++;
-  expect(bare(lines[end]), `:${label} ends on an unconditional exit`).toMatch(/^(exit \/b \d+|goto :eof)$/);
-  return lines.slice(start, end + 1).join("");
-}
-
-const SHARED = [
-  "line_branch",
-  "branch_rev",
-  "branch_ready",
-  "image_tag",
-  "image_published",
-  "monotonic_seconds",
-  "wait_for_image",
-  "pull_or_build",
-  "record_image",
-  "set_env_value",
-  "remove_env_value",
-] as const;
+const block = (t: string, label: string) => extractBlock(t, "file", label);
 
 describe("the image subroutines are one copy in both .bat files", () => {
-  it.each(SHARED)(":%s is identical in install.bat and update.bat", (label) => {
+  it.each(IMAGE_SUBROUTINES)(":%s is identical in install.bat and update.bat", (label) => {
     const a = block(BAT.install, label);
     expect(a.length).toBeGreaterThan(100);
     expect(block(BAT.update, label), `:${label} differs`).toBe(a);
@@ -130,7 +102,19 @@ describe("a line switch never lets cmd.exe read the replaced file", () => {
     const close = lines.findIndex((l, i) => i > at && l === ")");
     const inside = lines.slice(open + 1, close);
     for (const l of inside) expect(l.startsWith("  "), `not inside the block: ${l}`).toBe(true);
-    expect(inside.slice(-2)).toEqual(['  call "%~f0" %*', "  exit /b !errorlevel!"]);
+    // %~nx0, not %~f0: the folder is already the current one, and a ! in a full path would be lost to delayed expansion.
+    expect(inside.slice(-2)).toEqual(['  call "%~nx0" %*', "  exit /b !errorlevel!"]);
+    expect(plain(BAT[f]).filter((l) => l.includes("%~f0"))).toEqual([]);
+    if (f === "update") {
+      // The switch and the fast-forward are separate steps, each with its own message.
+      const merge = inside.indexOf('  git merge -q --ff-only "!TARGET_REV!"');
+      expect(merge).toBeGreaterThan(inside.indexOf('  git switch -q "!LINE_BRANCH!"'));
+      expect(inside.slice(merge + 1, merge + 4)).toEqual([
+        "  if errorlevel 1 (",
+        "    echo ERROR: switched to !LINE_BRANCH!, but could not fast-forward it to origin's copy ^(see above^).",
+        "    echo        The next run of update.bat pulls it. Nothing was rebuilt or restarted.",
+      ]);
+    }
     // The re-exec marker is set before the block (a set inside it is fine too, but it must be there).
     const before = lines.slice(Math.max(0, open - 12), close).join("\n");
     expect(before).toContain(`set "${marker}=`);

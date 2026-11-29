@@ -295,15 +295,22 @@ if errorlevel 1 goto :line_local_ahead
 set "BV_UPDATE_FROM_SHA=!FROM_SHA!"
 set "BLACKVAULT_UPDATE_REEXEC=1"
 (
-  git switch -q "!LINE_BRANCH!" && git merge -q --ff-only "!TARGET_REV!"
+  git switch -q "!LINE_BRANCH!"
   if errorlevel 1 (
     echo ERROR: could not switch to !LINE_BRANCH! ^(see above^). Nothing was rebuilt or restarted.
     pause
     exit /b 1
   )
+  git merge -q --ff-only "!TARGET_REV!"
+  if errorlevel 1 (
+    echo ERROR: switched to !LINE_BRANCH!, but could not fast-forward it to origin's copy ^(see above^).
+    echo        The next run of update.bat pulls it. Nothing was rebuilt or restarted.
+    pause
+    exit /b 1
+  )
   echo Switched to !LINE_BRANCH!. Restarting the update with its update.bat...
   echo.
-  call "%~f0" %*
+  call "%~nx0" %*
   exit /b !errorlevel!
 )
 :line_done

@@ -202,7 +202,7 @@ set "BLACKVAULT_INSTALL_LINE=!LINE!"
   )
   echo Switched to !LINE_BRANCH!. Restarting the installer from it...
   echo.
-  call "%~f0" %*
+  call "%~nx0" %*
   exit /b !errorlevel!
 )
 :line_pin
