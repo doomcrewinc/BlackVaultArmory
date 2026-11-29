@@ -195,7 +195,8 @@ bv_line_branch() {
 # (BV_IMAGE_WAIT_S, polled every BV_IMAGE_WAIT_INTERVAL_S), then runs
 # `$COMPOSE pull blackvault`. When the image did not appear, could not be
 # checked or could not be pulled, it says which and asks whether to build
-# locally (default no). Yes: .env gets BLACKVAULT_SOURCE=build and loses
+# locally (default no). A missing curl or jq is named, and nothing is
+# polled. Yes: .env gets BLACKVAULT_SOURCE=build and loses
 # BLACKVAULT_IMAGE, then `$COMPOSE build`.
 # Exit 0: the image is there (pulled or built); the caller starts it with
 # `up -d --no-build`. Exit 1: stopped, or the build failed.
@@ -206,8 +207,17 @@ bv_pull_or_build() {
   local ref="$1" rc=0 why
   local wait_s="${BV_IMAGE_WAIT_S:-1500}" interval="${BV_IMAGE_WAIT_INTERVAL_S:-15}"
 
-  if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
-    why="Could not check the registry for $ref: curl and jq are needed."
+  local tool missing=""
+  for tool in curl jq; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      missing="$missing$tool is not installed. Install it and run this again to use the published image.
+"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    why="Could not check the registry for $ref.
+${missing%
+}"
   else
     echo "Waiting for the image $ref (up to $((wait_s / 60)) minutes)..."
     bv_wait_for_image "$ref" "$wait_s" "$interval" || rc=$?

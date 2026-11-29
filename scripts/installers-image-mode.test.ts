@@ -70,11 +70,13 @@ function git(cwd: string, ...args: string[]) {
  * further, with the plain tree. Its HEAD is develop, as on GitHub, so a clone
  * starts on develop. Returns the clone.
  */
-function cloneWithLines(): string {
+function cloneWithLines({ masterWithoutImageRef = false } = {}): string {
   const seed = path.join(tmp, "seed");
   fs.mkdirSync(seed);
   git(seed, "init", "-q", "-b", "master");
   copyTree(seed);
+  // A master from before image installs: no scripts/image-ref.sh.
+  if (masterWithoutImageRef) fs.rmSync(path.join(seed, "scripts/image-ref.sh"));
   const inst = path.join(seed, "install.sh");
   fs.writeFileSync(
     inst,
@@ -100,6 +102,22 @@ function tagOf(dir: string, rev: string) {
   const sha = git(dir, "rev-parse", rev);
   const d = new Date(Number(git(dir, "show", "-s", "--format=%ct", sha)) * 1000);
   return `${d.getUTCFullYear()}.${d.getUTCMonth() + 1}.${d.getUTCDate()}-${sha.slice(0, 7)}`;
+}
+
+/**
+ * A directory of links to every program in the system bin folders except
+ * `omit`, for a PATH on which that program is missing.
+ */
+function pathWithout(omit: string) {
+  const dir = path.join(tmp, "sysbin");
+  fs.mkdirSync(dir);
+  for (const d of ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
+    for (const name of fs.readdirSync(d)) {
+      if (name === omit || fs.existsSync(path.join(dir, name))) continue;
+      fs.symlinkSync(path.join(d, name), path.join(dir, name));
+    }
+  }
+  return `${bin}:${dir}`;
 }
 
 function writeStub() {
@@ -313,6 +331,47 @@ describe("install.sh on a git checkout", () => {
     expect(r.calls).not.toContain("evil.example");
   });
 
+  it("a line whose branch has no image-ref.sh is not switched to: stays, pins the current HEAD, warns", async () => {
+    const work = cloneWithLines({ masterWithoutImageRef: true });
+    const url = await registry(200);
+    const r = await run(work, "\n" + INSTALL_ANSWERS, { BV_REGISTRY_URL: url });
+    expect(r.code, r.out).toBe(0);
+    expect(branchOf(work)).toBe("develop");
+    expect(r.out).not.toContain(MASTER_MARKER);
+    expect(r.out).toContain("WARNING: the latest line is not ready yet");
+    const lines = envLines(work);
+    expect(lines).toContain("BLACKVAULT_LINE=latest");
+    expect(lines).toContain("BLACKVAULT_SOURCE=image");
+    expect(lines).toContain(`BLACKVAULT_IMAGE=${REPO}:${tagOf(work, "develop")}`);
+    expect(callLines(r.calls)).toContain("compose up -d --no-build");
+  });
+
+  it("detached HEAD: no branch switch, pins HEAD, still writes the line", async () => {
+    const work = cloneWithLines();
+    const detached = git(work, "rev-parse", "develop~1");
+    git(work, "checkout", "-q", "--detach", detached);
+    const url = await registry(200);
+    const r = await run(work, "develop\n" + INSTALL_ANSWERS, { BV_REGISTRY_URL: url });
+    expect(r.code, r.out).toBe(0);
+    expect(git(work, "rev-parse", "HEAD")).toBe(detached);
+    expect(branchOf(work)).toBe("HEAD");
+    expect(r.out).toContain("detached");
+    const lines = envLines(work);
+    expect(lines).toContain("BLACKVAULT_LINE=develop");
+    expect(lines).toContain(`BLACKVAULT_IMAGE=${REPO}:${tagOf(work, detached)}`);
+  });
+
+  it("jq missing: says so and that installing it enables image mode, then asks to build", async () => {
+    const work = cloneWithLines();
+    const r = await run(work, "\n" + INSTALL_ANSWERS + "n\n", { PATH: pathWithout("jq") });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("jq is not installed");
+    expect(r.out).not.toContain("curl is not installed");
+    expect(r.out).toContain("Install it and run this again to use the published image.");
+    expect(r.out).not.toContain("Waiting for the image");
+    expect(r.out).toContain("Nothing was started.");
+  });
+
   it("existing .env keeps its mode", async () => {
     const work = cloneWithLines();
     fs.mkdirSync(path.join(work, "data/db"), { recursive: true });
@@ -327,6 +386,69 @@ describe("install.sh on a git checkout", () => {
     expect(envFile(work)).toBe(env);
     expect(branchOf(work)).toBe("develop");
     expect(r.out).not.toContain("Which line");
+    const c = callLines(r.calls);
+    expect(c).toContain("compose up -d");
+    expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);
+  });
+});
+
+/** A configured SQLite install in `work`, with `extra` lines in its .env. */
+function existingInstall(work: string, extra: string[]) {
+  fs.mkdirSync(path.join(work, "data/db"), { recursive: true });
+  fs.writeFileSync(path.join(work, "data/db/vault.db"), "SQLite format 3\0");
+  const env = [
+    `DATA_DIR=${work}/data`, "PORT=3000", "BLACKVAULT_DB_PROVIDER=sqlite",
+    "BLACKVAULT_PUBLIC_URL=https://vault.example.com", "BLACKVAULT_TRUSTED_PROXIES=", "BLACKVAULT_DIRECT_ACCESS_INITIAL=on",
+    ...extra, "",
+  ].join("\n");
+  fs.writeFileSync(path.join(work, ".env"), env);
+  return env;
+}
+
+describe("install.sh over an existing install", () => {
+  it("image mode: pulls BLACKVAULT_IMAGE and starts it without building", async () => {
+    const work = cloneWithLines();
+    const ref = `${REPO}:2026.1.2-abcdef0`;
+    const env = existingInstall(work, ["BLACKVAULT_LINE=develop", "BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${ref}`]);
+    const url = await registry(200);
+    const r = await run(work, "", { BV_REGISTRY_URL: url });
+    expect(r.code, r.out).toBe(0);
+    expect(envFile(work)).toBe(env);
+    expect(r.out).toContain(ref);
+    expect(r.out).not.toContain("Which line");
+    const c = callLines(r.calls);
+    expect(c).toContain("compose pull blackvault");
+    expect(c).toContain("compose up -d --no-build");
+    expect(c).toContain(`ENV-IMAGE=[]`); // from .env, which the stub does not read
+    expect(c.filter((l) => l.startsWith("compose build"))).toEqual([]);
+    expect(c.indexOf("compose pull blackvault")).toBeLessThan(c.indexOf("compose up -d --no-build"));
+  });
+
+  it("image mode, image missing, build declined: nothing started", async () => {
+    const work = cloneWithLines();
+    existingInstall(work, ["BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${REPO}:2026.1.2-abcdef0`]);
+    const url = await registry(404);
+    const r = await run(work, "", { BV_REGISTRY_URL: url });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("Nothing was started.");
+    expect(callLines(r.calls).filter((l) => l.startsWith("compose up"))).toEqual([]);
+  });
+
+  it("image mode without BLACKVAULT_IMAGE: stops, nothing started", async () => {
+    const work = cloneWithLines();
+    existingInstall(work, ["BLACKVAULT_SOURCE=image"]);
+    const r = await run(work, "");
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("BLACKVAULT_IMAGE");
+    expect(callLines(r.calls).filter((l) => l.startsWith("compose up") || l.startsWith("compose pull"))).toEqual([]);
+  });
+
+  it("build mode: starts as before, no pull", async () => {
+    const work = cloneWithLines();
+    const env = existingInstall(work, ["BLACKVAULT_SOURCE=build"]);
+    const r = await run(work, "");
+    expect(r.code, r.out).toBe(0);
+    expect(envFile(work)).toBe(env);
     const c = callLines(r.calls);
     expect(c).toContain("compose up -d");
     expect(c.filter((l) => l.startsWith("compose pull"))).toEqual([]);

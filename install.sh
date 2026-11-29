@@ -90,6 +90,23 @@ if [ -f ".env" ]; then
     # This image refuses to start without the field-encryption key; an
     # existing key is never touched.
     ensure_encryption_key || exit 1
+    # The mode recorded in .env is kept: image mode pulls the image .env
+    # names (bv_pull_or_build, scripts/image-ref.sh); absent or build builds.
+    env_require_readable BLACKVAULT_SOURCE "Nothing was changed." || exit 1
+    if [ "$(env_value BLACKVAULT_SOURCE)" = "image" ]; then
+      env_require_readable BLACKVAULT_IMAGE "Nothing was changed." || exit 1
+      EXISTING_IMAGE=$(env_value BLACKVAULT_IMAGE)
+      if [ -z "$EXISTING_IMAGE" ]; then
+        echo "ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE."
+        echo "       Run ./update.sh to set it. Nothing was started."
+        exit 1
+      fi
+      echo "Image: $EXISTING_IMAGE"
+      bv_pull_or_build "$EXISTING_IMAGE" || exit 1
+      echo "Starting with existing configuration..."
+      $COMPOSE up -d --no-build
+      exit 0
+    fi
     echo "Starting with existing configuration..."
     $COMPOSE up -d
     exit 0
@@ -127,6 +144,10 @@ fi
 # this file, but bash keeps running the copy it opened, so the rest of the
 # install is started over from the switched-in install.sh, with the line
 # passed in BLACKVAULT_INSTALL_LINE so it is not asked twice.
+# Two cases stay on the checked-out commit: a detached HEAD (a commit chosen
+# on purpose), and a line whose branch has no scripts/image-ref.sh yet (it
+# predates image installs, so its install.sh would build from source). The
+# line is written to .env either way.
 SOURCE="build"
 LINE=""
 IMAGE_REF=""
@@ -141,7 +162,17 @@ if [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-wo
     echo "ERROR: unknown line \"$LINE\": use latest or develop. Nothing was changed."
     exit 1
   fi
-  if [ "$(git symbolic-ref -q --short HEAD || true)" != "$LINE_BRANCH" ]; then
+  CURRENT_BRANCH=$(git symbolic-ref -q --short HEAD || true)
+  # What `git switch` would check out: the local branch, else origin's.
+  TARGET_REV=$(git rev-parse -q --verify "refs/heads/$LINE_BRANCH" ||
+    git rev-parse -q --verify "refs/remotes/origin/$LINE_BRANCH" || true)
+  if [ -z "$CURRENT_BRANCH" ]; then
+    echo "Note: this checkout is on a detached HEAD; it stays on this commit."
+  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ] &&
+    { [ -z "$TARGET_REV" ] || ! git cat-file -e "$TARGET_REV:scripts/image-ref.sh" 2>/dev/null; }; then
+    echo "WARNING: the $LINE line is not ready yet: $LINE_BRANCH has no image installs."
+    echo "         Staying on $CURRENT_BRANCH and installing its image."
+  elif [ "$CURRENT_BRANCH" != "$LINE_BRANCH" ]; then
     if ! git diff --quiet || ! git diff --cached --quiet; then
       echo "ERROR: this checkout has local changes, so it cannot switch to $LINE_BRANCH."
       echo "       See them with: git status"
@@ -161,7 +192,7 @@ if [ -e .git ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-wo
     exit 1
   fi
   SOURCE="image"
-  echo "Line: $LINE ($LINE_BRANCH). Image: $IMAGE_REF"
+  echo "Line: $LINE. Checkout: ${CURRENT_BRANCH:-detached HEAD}. Image: $IMAGE_REF"
 elif [ -e .git ]; then
   echo "Note: git was not found, so BlackVault will be built from source."
 fi
