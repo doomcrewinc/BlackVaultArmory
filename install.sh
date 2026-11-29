@@ -87,14 +87,18 @@ if [ -f ".env" ]; then
     if [ "$EXISTING_PROVIDER" != "sqlite" ]; then
       check_postgres_env || true
     fi
+    # The mode recorded in .env is kept: image mode pulls the image .env
+    # names (bv_pull_or_build, scripts/image-ref.sh); absent or build builds.
+    # Both lines are checked before anything is written.
+    env_require_readable BLACKVAULT_SOURCE "Nothing was changed." || exit 1
+    EXISTING_SOURCE=$(env_value BLACKVAULT_SOURCE)
+    if [ "$EXISTING_SOURCE" = "image" ]; then
+      env_require_readable BLACKVAULT_IMAGE "Nothing was changed." || exit 1
+    fi
     # This image refuses to start without the field-encryption key; an
     # existing key is never touched.
     ensure_encryption_key || exit 1
-    # The mode recorded in .env is kept: image mode pulls the image .env
-    # names (bv_pull_or_build, scripts/image-ref.sh); absent or build builds.
-    env_require_readable BLACKVAULT_SOURCE "Nothing was changed." || exit 1
-    if [ "$(env_value BLACKVAULT_SOURCE)" = "image" ]; then
-      env_require_readable BLACKVAULT_IMAGE "Nothing was changed." || exit 1
+    if [ "$EXISTING_SOURCE" = "image" ]; then
       EXISTING_IMAGE=$(env_value BLACKVAULT_IMAGE)
       if [ -z "$EXISTING_IMAGE" ]; then
         echo "ERROR: .env has BLACKVAULT_SOURCE=image but no BLACKVAULT_IMAGE."

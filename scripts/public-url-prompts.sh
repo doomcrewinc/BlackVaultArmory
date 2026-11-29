@@ -9,19 +9,8 @@ valid_public_url() {
   [[ "$1" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]]
 }
 
-# set_env_value FILE KEY VALUE — replace or append KEY=VALUE, keep FILE.bak.
-# grep -v, not sed: the value is never interpreted, so & | / are safe.
-set_env_value() {
-  local file="$1" key="$2" value="$3" tmp
-  tmp="$(mktemp "${file}.XXXXXX")"
-  cp "$file" "${file}.bak"
-  grep -v "^${key}=" "$file" > "$tmp" || true
-  printf '%s=%s\n' "$key" "$value" >> "$tmp"
-  cat "$tmp" > "$file"
-  rm -f "$tmp"
-}
-
 # remove_env_value FILE KEY — drop every KEY= line, keep FILE.bak.
+# grep -v, not sed: the key is matched literally at the start of the line.
 remove_env_value() {
   local file="$1" key="$2" tmp
   tmp="$(mktemp "${file}.XXXXXX")"
@@ -29,6 +18,15 @@ remove_env_value() {
   grep -v "^${key}=" "$file" > "$tmp" || true
   cat "$tmp" > "$file"
   rm -f "$tmp"
+}
+
+# set_env_value FILE KEY VALUE — replace or append KEY=VALUE, keep FILE.bak
+# (the file as it was before this call). The value is written with printf,
+# never interpreted, so & | / are safe.
+set_env_value() {
+  local file="$1" key="$2" value="$3"
+  remove_env_value "$file" "$key" || return 1
+  printf '%s=%s\n' "$key" "$value" >> "$file"
 }
 
 prompt_yes_no() {

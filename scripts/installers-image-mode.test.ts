@@ -443,6 +443,21 @@ describe("install.sh over an existing install", () => {
     expect(callLines(r.calls).filter((l) => l.startsWith("compose up") || l.startsWith("compose pull"))).toEqual([]);
   });
 
+  it.each([
+    ["BLACKVAULT_SOURCE", ["BLACKVAULT_SOURCE=$HOME"]],
+    ["BLACKVAULT_IMAGE", ["BLACKVAULT_SOURCE=image", "BLACKVAULT_IMAGE=$HOME/x"]],
+  ])("an unreadable %s stops before anything is written (no key file created)", async (key, extra) => {
+    const work = cloneWithLines();
+    const env = existingInstall(work, extra);
+    const r = await run(work, "");
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain(`${key} in .env could not be read`);
+    expect(r.out).toContain("Nothing was changed.");
+    expect(envFile(work)).toBe(env);
+    expect(fs.existsSync(path.join(work, "secrets/blackvault_encryption_key"))).toBe(false);
+    expect(callLines(r.calls).filter((l) => !l.startsWith("compose version"))).toEqual([]);
+  });
+
   it("build mode: starts as before, no pull", async () => {
     const work = cloneWithLines();
     const env = existingInstall(work, ["BLACKVAULT_SOURCE=build"]);
