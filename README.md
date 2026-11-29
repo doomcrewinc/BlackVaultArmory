@@ -348,8 +348,8 @@ line's branch and starts again from that branch's own script. The rules:
 
 ### Moving an existing install to the image
 
-Installs made before this feature keep building from source; nothing changes until you ask. To move
-one, from the BlackVault folder:
+An install runs the image only when `BLACKVAULT_SOURCE=image`; with it absent or `build`, the install
+builds from source. To move one to the image, from the BlackVault folder:
 
 ```bash
 ./update.sh --use-images
@@ -373,7 +373,8 @@ merge, the image for your commit may not exist yet. In image mode the script wai
 25 minutes, printing a line per check. If it still is not there (or the registry cannot be reached,
 or the download fails) the script says which, and asks **Build locally instead?** (default: no).
 
-- **No:** it stops. Nothing was started or changed, and `.env` still names the version that runs.
+- **No:** it stops (`.env is as it was. Nothing was rebuilt or restarted.`). The `git pull` and any
+  branch switch have already happened, but the version that runs is unchanged and `.env` still names it.
 - **Yes:** it builds the image on your machine and starts it, for this run only. `.env` stays in
   image mode, so the next update pulls the published image again.
 
@@ -411,12 +412,15 @@ docker compose down
 **1. Restore the snapshot the update took.** Every update snapshots the database into `backups/`
 before it starts the new image: `backups/blackvault-<timestamp>.db` on SQLite and
 `backups/blackvault-<timestamp>.sql` on PostgreSQL. Use the one with that update's timestamp. These
-files are plain text; delete them when you are done. Restoring drops everything entered since the
+files are unencrypted copies of your data; delete them when you are done. Restoring drops everything entered since the
 update. Only the database is put back: `uploads/` is left as it is, and the update's copy of it is
 `backups/uploads-<timestamp>/`.
 
-- SQLite: copy the snapshot over `<DATA_DIR>/db/vault.db` (`DATA_DIR` is in `.env`; on Linux this
-  needs `sudo`).
+- SQLite: with BlackVault stopped, copy the snapshot over `<DATA_DIR>/db/vault.db` (`DATA_DIR` is in
+  `.env`; on Linux this needs `sudo`). The snapshot may sit beside `-journal` and `-wal` files
+  (`blackvault-<timestamp>.db-wal`); copy those over `vault.db-journal` / `vault.db-wal` too. If
+  there is no such file beside the snapshot, delete any `vault.db-wal` and `vault.db-journal`
+  next to the live `vault.db`, or SQLite will replay them onto the restored file.
 - PostgreSQL: the snapshot is a plain `pg_dump`, so it loads into an **empty** database. Start only
   the database:
 
@@ -465,8 +469,14 @@ writes `BLACKVAULT_SOURCE=build` to `.env`. It has no `.git`, so it cannot follo
 published image, and `--use-images` refuses on it. To update it, download a newer ZIP, copy its
 files over the folder (keep `.env` and `data`), and run `update.bat` / `update.sh`.
 
-To move a ZIP install to the published image, install Git, clone BlackVault into a new folder, copy
-`.env` and your data folder into it, and run `--use-images` there as above.
+To move a ZIP install to the published image, install Git and clone BlackVault into a new folder.
+First **stop the old install** (`docker compose down` in its folder), then copy into the clone:
+`.env`, your data folder (the `DATA_DIR` in `.env`; the PostgreSQL folder `data/postgres` must keep
+its ownership and permissions, so copy it as the same user that owns it, e.g. `cp -a` with `sudo` on
+Linux), and the **`secrets/` folder**, which holds `blackvault_encryption_key`. Without that key a
+new one is created and the encrypted fields of the copied database cannot be read. (An install
+that keeps its key in `BLACKVAULT_ENCRYPTION_KEY` in `.env` or the shell needs no `secrets/` copy.)
+Then run `--use-images` in the clone as above.
 
 ---
 

@@ -616,7 +616,7 @@ Land the fix on `develop` with a `hotfix/<slug>` PR, let `publish.yml` build it,
 There is no separate path to `master`: pushing to `master` directly publishes nothing, and a commit
 on `master` that is not on `develop` stops every later promotion (`master` can no longer
 fast-forward) until `develop` has merged `master`. Promoting a commit also ships every commit
-before it on `develop`; there is no way yet to ship a fix alone.
+before it on `develop`, so a fix ships together with whatever precedes it there.
 
 ## Syncing with upstream
 
