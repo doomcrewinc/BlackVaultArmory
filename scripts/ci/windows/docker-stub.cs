@@ -45,25 +45,25 @@
 //                            "queryfail" => an error on stderr and exit 1
 //                            (Compose 2.20 rejects the --format template),
 //                            unset => "Up 4 seconds (healthy)".
-//   BV_STUB_PROBE_ANSWER     fix round 1 (C1): what `compose run ... --probe
+//   BV_STUB_PROBE_ANSWER     what `compose run ... --probe
 //                            ...` prints on stdout (OLD / NEW / NEITHER).
 //                            Checked independently of BV_STUB_FAIL_ON, so a
 //                            scenario can fail the real rotation run while
 //                            still controlling what the recovery probe says.
 //   BV_STUB_PROBE_STATUS     exit code for the probe call; unset/"0" => 0.
-//   BV_STUB_PROBE_FILES      spec 3b Task 5: a SECOND probe stdout line,
+//   BV_STUB_PROBE_FILES      a SECOND probe stdout line,
 //                            e.g. "FILES old=3 new=0 rot=3", printed after
 //                            BV_STUB_PROBE_ANSWER. Unset => one line only.
-//   BV_STUB_RUN_EXIT         final review F5: exit code of the (non-probe)
+//   BV_STUB_RUN_EXIT         exit code of the (non-probe)
 //                            rotation `compose run`, e.g. 3 = the CLI refused
 //                            up front. Unset/"0" => normal handling.
-//   BV_STUB_RUN_HANDSHAKE    fix round 2 (N5): a path prefix. The (non-probe)
+//   BV_STUB_RUN_HANDSHAKE    a path prefix. The (non-probe)
 //                            rotation `compose run` writes PREFIX.ready, then
 //                            waits up to 60 s for PREFIX.ack before returning.
 //                            Lets a scenario act at an exact point — after the
 //                            .bat has written .new, before the key-file swap
 //                            (e.g. lock .new so the SECOND move fails).
-//   BV_STUB_APP_RUNNING      full backups (Task 6): "1" makes `compose ps --status
+//   BV_STUB_APP_RUNNING      full backups: "1" makes `compose ps --status
 //                            running -q blackvault` print a container id (the
 //                            app is running); anything else prints nothing.
 //                            A `ps` WITHOUT --status keeps printing the table
@@ -81,23 +81,23 @@
 //   BV_STUB_BACKUP_EXIT      its exit code; unset => 0.
 //   BV_STUB_BACKUP_SLEEP_MS  it sleeps this long before exiting.
 //   BV_STUB_RESTORE_STDIN_FILE / BV_STUB_RESTORE_STDOUT / BV_STUB_RESTORE_STDERR /
-//   BV_STUB_RESTORE_EXIT     full restore (Task 7): the same four knobs for the
+//   BV_STUB_RESTORE_EXIT     full restore: the same four knobs for the
 //                            restore program's call (any `compose run ...
 //                            dist/scripts/full-restore.mjs`). restore.bat's
 //                            CHECK step is the backup program with --verify,
 //                            so it is driven by the BV_STUB_BACKUP_* knobs.
-//   BV_STUB_RESTORE_MARKER_DIR  full restore (ruling R24): the HOST uploads folder.
+//   BV_STUB_RESTORE_MARKER_DIR  full restore: the HOST uploads folder.
 //                            When set, the restore program's call creates
 //                            <dir>\.restore-<stamp>.db-started there (<stamp>
 //                            from its --stamp argument): "the database step
 //                            was reached".
-//   BV_STUB_RESTORE_RECOVERY_COPY  full restore (ruling R25): a file path. The
+//   BV_STUB_RESTORE_RECOVERY_COPY  full restore: a file path. The
 //                            restore program's call copies the first
 //                            backups\restore-*-RECOVERY.txt it finds (in the
 //                            current folder) there: what is on disk WHILE the
 //                            restore runs.
 //   BV_STUB_REENCRYPT_STDIN_FILE / BV_STUB_REENCRYPT_STDOUT / BV_STUB_REENCRYPT_STDERR /
-//   BV_STUB_REENCRYPT_EXIT   reencrypt-files (Task 8): the same four knobs for
+//   BV_STUB_REENCRYPT_EXIT   reencrypt-files: the same four knobs for
 //                            the re-encryption program's call (any `compose run
 //                            ... dist/scripts/reencrypt-files.mjs`). The stdin
 //                            file is the only place the OLD KEY may arrive;
@@ -143,7 +143,7 @@
 //                            generic "[stub] ..." line. For running the
 //                            recovery file's PostgreSQL line as printed.
 //
-// Task 4: `compose up` also appends a line "ENV BLACKVAULT_UPLOADS_SNAPSHOT=
+// `compose up` also appends a line "ENV BLACKVAULT_UPLOADS_SNAPSHOT=
 // [<value>]" to BV_STUB_LOG, reporting what update.bat passed through its own
 // environment for that one call — proof the uploads-snapshot marker reaches
 // the container's environment, without disturbing the "compose up -d" line
@@ -174,7 +174,7 @@ internal static class DockerStub
             // assertions read the whole sequence.
             File.AppendAllText(log, joined + Environment.NewLine);
 
-            // Task 4: `compose up -d` (the app start) also logs the uploads
+            // `compose up -d` (the app start) also logs the uploads
             // snapshot marker it was handed, on its OWN line - never appended
             // to the "compose up -d" line itself, which existing scenarios
             // match with exact equality (Get-CallIndex).
@@ -253,12 +253,12 @@ internal static class DockerStub
             return (!string.IsNullOrEmpty(lockExit) && int.TryParse(lockExit, out lockCode)) ? lockCode : 0;
         }
 
-        // Full backups (Task 6): the backup program, through exec or run.
+        // Full backups: the backup program, through exec or run.
         // Handled before everything else so BV_STUB_FAIL_ON / BV_STUB_RUN_EXIT
         // (the rotation's knobs) never apply to it.
-        // Full restore (Task 7): the restore program takes the same path,
+        // Full restore: the restore program takes the same path,
         // with its own knobs (BV_STUB_RESTORE_*).
-        // reencrypt-files (Task 8): the re-encryption program, the same path
+        // reencrypt-files: the re-encryption program, the same path
         // again with its own knobs (BV_STUB_REENCRYPT_*).
         bool isRestoreProgram = Array.IndexOf(args, "dist/scripts/full-restore.mjs") >= 0;
         bool isReencryptProgram = Array.IndexOf(args, "dist/scripts/reencrypt-files.mjs") >= 0;
@@ -333,7 +333,7 @@ internal static class DockerStub
             return (!string.IsNullOrEmpty(backupExit) && int.TryParse(backupExit, out backupCode)) ? backupCode : 0;
         }
 
-        // Full restore (Task 7): the rollback container. Handled before the
+        // Full restore: the rollback container. Handled before the
         // generic `run` branch so the rotation's knobs never apply to it.
         if (Array.IndexOf(args, "/bv-snapshot-restore.sh") >= 0)
         {
@@ -376,7 +376,7 @@ internal static class DockerStub
 
         if (string.Equals(sub, "ps", StringComparison.OrdinalIgnoreCase))
         {
-            // Full backups (Task 6): `ps --status running -q blackvault` is
+            // Full backups: `ps --status running -q blackvault` is
             // how backup.bat asks "is the app running?".
             if (Array.IndexOf(args, "--status") >= 0)
             {

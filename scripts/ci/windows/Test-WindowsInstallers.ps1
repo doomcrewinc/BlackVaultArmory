@@ -138,7 +138,7 @@ function Copy-RepoFile([string]$Rel, [string]$DestDir) {
   Copy-Item $src $dest
 }
 
-# Task 7: update.bat calls scripts\db-snapshot.bat (the REAL one is copied,
+# update.bat calls scripts\db-snapshot.bat (the REAL one is copied,
 # so every update scenario also exercises it against the docker stub).
 $TreeFiles = @("install.bat", "update.bat", "docker-compose.yml", ".env.example", "scripts\db-snapshot.bat", "secrets\.gitignore")
 
@@ -168,7 +168,7 @@ function Invoke-Bat {
     [hashtable]$EnvVars = @{},
     [switch]$NoPad,
     [int]$TimeoutSeconds = 180,
-    # Task 6 (backup.bat): arguments for the script, already quoted for cmd.exe.
+    # backup.bat: arguments for the script, already quoted for cmd.exe.
     [string]$BatArgs = "",
     # How the script is NAMED on the command line (default: its full path), and
     # the folder cmd.exe starts in (default: -Dir). Together they start a script
@@ -471,7 +471,7 @@ Assert ($r.Output -match "Public URL: the address people open BlackVault at") "r
 Assert ($r.Output -match "No input received; BLACKVAULT_PUBLIC_URL is required\. Aborting\.") "says why it stopped"
 Assert (-not (Test-Path (Join-Path $d ".env"))) "wrote NO .env"
 Assert ($r.StubLog -notmatch "compose build") "did NOT build"
-Assert (-not (Test-Path (Join-Path $d "secrets\blackvault_encryption_key"))) "Task 7: wrote NO key file"
+Assert (-not (Test-Path (Join-Path $d "secrets\blackvault_encryption_key"))) "wrote NO key file"
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario P4b
@@ -573,9 +573,9 @@ Assert ($r.Output -notmatch "Keep allowing direct access") "did NOT ask about di
 Assert ($r.Output -notmatch "Trusted proxies:") "did NOT ask for trusted proxies again"
 Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $work ".env"))) -eq [Convert]::ToBase64String($envBefore)) ".env byte-for-byte unchanged"
 Assert ($r.StubLog -match "compose up -d") "still restarted"
-Assert (($keyBeforeP5 -ne "") -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($keyPathP5)) -eq $keyBeforeP5)) "Task 7: the key file from the first run is kept byte for byte"
-Assert ($r.Output -match "existing, unchanged") "Task 7: says the existing key was kept"
-Assert ($r.Output -notmatch "BACK THIS FILE UP") "Task 7: no new-key message on the second run"
+Assert (($keyBeforeP5 -ne "") -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($keyPathP5)) -eq $keyBeforeP5)) "the key file from the first run is kept byte for byte"
+Assert ($r.Output -match "existing, unchanged") "says the existing key was kept"
+Assert ($r.Output -notmatch "BACK THIS FILE UP") "no new-key message on the second run"
 
 Show-EvidenceIfFailed $r
 
@@ -1630,7 +1630,7 @@ Show-EvidenceIfFailed $r
 # =============================================================================
 #                                rotate-key.bat
 # =============================================================================
-# Covers Task 6 of the field-encryption plan: rotate-key.bat has, like
+# Covers rotate-key.bat, which has, like
 # install.bat/update.bat, never run on real cmd.exe before this. Docker is
 # stubbed exactly as above. These scenarios supply their OWN stand-in copy of
 # scripts\db-snapshot.bat inside each sandbox — the same boundary the docker
@@ -1657,7 +1657,7 @@ function New-RotateSandbox {
   return $dir
 }
 
-# Fix round 2 (N5): poll for a file instead of sleeping a fixed time.
+# Poll for a file instead of sleeping a fixed time.
 function Wait-ForFile([string]$Path, [int]$TimeoutSeconds = 60) {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   while (-not (Test-Path $Path)) {
@@ -1671,7 +1671,7 @@ function Wait-ForFile([string]$Path, [int]$TimeoutSeconds = 60) {
 # `move /y` on it fails with a real Windows sharing violation. When $WaitFor
 # is given, the job first waits for that file to appear (the docker stub's
 # BV_STUB_RUN_HANDSHAKE .ready file). It writes $Flag once the lock is held;
-# callers wait for $Flag, never for a fixed time (fix round 2, N5). The job
+# callers wait for $Flag, never for a fixed time. The job
 # closes the handle itself when "$Flag.release" appears, so the lock is
 # provably gone before anything after Stop-FileLockJob touches the file
 # (stopping a job does not run its remaining statements).
@@ -1707,7 +1707,7 @@ function Stop-FileLockJob($Job, [string]$Flag) {
 }
 
 # Runs, one by one and literally, every printed recovery line that starts
-# with "move /y" (fix round 2, N1: following the text must keep the OLD key).
+# with "move /y" (following the text must keep the OLD key).
 # Returns how many it ran.
 function Invoke-PrintedMoves([string]$Dir, [string]$Output) {
   $moves = @($Output -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^move /y ' })
@@ -1744,7 +1744,7 @@ Assert (Test-Path (Join-Path $d "secrets\blackvault_encryption_key")) "key file 
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario RK3
-Write-Scenario "rotate-key.bat - scripts\db-snapshot.bat missing: the call fails, so it refuses, restarts, exits 1 (ruling R4; the explicit missing-file check was removed in Task 7)"
+Write-Scenario "rotate-key.bat - scripts\db-snapshot.bat missing: the call fails, so it refuses, restarts, exits 1"
 $d = New-RotateSandbox "rotate-no-snapshot"
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat"
@@ -1778,12 +1778,12 @@ $r = Invoke-Bat -Dir $d -Script "rotate-key.bat"
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
 Assert ($r.StubLog -match "compose stop blackvault") "stopped the app"
 Assert ($r.Output -match "\[stub snapshot\]") "ran the snapshot script"
-# Task 7 (I3): no -v bind of secrets\ - docker-compose.yml mounts it and the
+# No -v bind of secrets\ - docker-compose.yml mounts it and the
 # image's entrypoint copies both keys into /run/secrets for the app user.
 Assert ($r.StubLog -match [regex]::Escape("compose run --rm blackvault node scripts/rotate-encryption-key.mjs --old-key-file /run/secrets/blackvault_encryption_key --new-key-file /run/secrets/blackvault_encryption_key.new")) "ran the rotation with the exact command, keys read from /run/secrets"
 Assert ($r.StubLog -match "compose start blackvault") "restarted BlackVault"
 Assert (-not (Test-Path (Join-Path $d "secrets\blackvault_encryption_key.new"))) "no stray .new file after a successful swap"
-# I2: the previous key is kept under a TIMESTAMPED name, never the bare ".old"
+# The previous key is kept under a TIMESTAMPED name, never the bare ".old"
 # (a second rotation must never silently overwrite the file the pre-rotation
 # snapshot is sealed under).
 $oldFiles = @(Get-ChildItem (Join-Path $d "secrets") -Filter "blackvault_encryption_key.old-*")
@@ -1798,11 +1798,11 @@ Assert ($r.Output -match "Key rotation complete") "prints the completion banner"
 Assert ($r.Output -match "Back up secrets\\blackvault_encryption_key now\.") "tells the admin to back up the active key"
 Assert ($r.Output -match [regex]::Escape("now saved as secrets\$($oldFiles[0].Name)")) "names the exact .old file the pre-rotation snapshot needs"
 Assert ($r.Output -match "can only be opened with it") "says the snapshot can only be opened with the .old key, so it must be kept"
-# M5: assert the active key file's ACL was actually restricted (M2: applied
+# Assert the active key file's ACL was actually restricted (applied
 # to the file BEFORE content was written; `move` preserves it across the rename).
 $acl = Get-Acl (Join-Path $d "secrets\blackvault_encryption_key")
 Assert ($acl.AreAccessRulesProtected) "inheritance is disabled on the active key file (icacls /inheritance:r took effect)"
-# N5: compare SIDs with SIDs. $acl.Access yields NTAccount identities, which
+# Compare SIDs with SIDs. $acl.Access yields NTAccount identities, which
 # never -eq the SecurityIdentifier from WindowsIdentity.
 $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $fullControl = [System.Security.AccessControl.FileSystemRights]::FullControl
@@ -1825,7 +1825,7 @@ Assert ($r.StubLog -match "compose run") "attempted the rotation"
 Assert ($r.Output -match "Confirmed: the database is still encrypted with the OLD key") "reports the probe's OLD answer"
 Assert ($r.StubLog -match "compose start blackvault") "restarted BlackVault on the previous key"
 Assert (-not (Test-Path (Join-Path $d "secrets\blackvault_encryption_key.new"))) "the .new name is free again for the next rotation"
-# N2 (ruling): the wrappers never delete a key file; the unused one is renamed.
+# The wrappers never delete a key file; the unused one is renamed.
 $unused = @(Get-ChildItem (Join-Path $d "secrets") -Filter "blackvault_encryption_key.new.unused-*")
 Assert ($unused.Count -eq 1) "exactly one .new.unused-<ts> file was kept (got $($unused.Count))"
 if ($unused.Count -eq 1) {
@@ -1839,7 +1839,7 @@ Assert ((Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw) -e
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario RK6b
-Write-Scenario "rotate-key.bat - rotation run fails, probe confirms NEW: completes the swap anyway, exits 0 (fix round 1, C1)"
+Write-Scenario "rotate-key.bat - rotation run fails, probe confirms NEW: completes the swap anyway, exits 0"
 $d = New-RotateSandbox "rotate-run-fails-new" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_FAIL_ON" = "run"; "BV_STUB_PROBE_ANSWER" = "NEW" }
@@ -1852,7 +1852,7 @@ Assert ((Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw).Tr
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario RK6c
-Write-Scenario "rotate-key.bat - rotation run fails and the probe cannot tell (NEITHER): keeps every key file, does NOT restart, exits 1 (fix round 1, C1)"
+Write-Scenario "rotate-key.bat - rotation run fails and the probe cannot tell (NEITHER): keeps every key file, does NOT restart, exits 1"
 $d = New-RotateSandbox "rotate-run-fails-ambiguous" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_FAIL_ON" = "run"; "BV_STUB_PROBE_ANSWER" = "NEITHER" }
@@ -1864,26 +1864,26 @@ Assert (Test-Path (Join-Path $d "secrets\blackvault_encryption_key.new")) ".new 
 Assert ((Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw) -eq $keyBefore) "the original key file is untouched"
 Assert (@(Get-ChildItem (Join-Path $d "secrets") -Filter "blackvault_encryption_key.old-*").Count -eq 0) "no .old file: no rename was attempted"
 Assert ($r.Output -match [regex]::Escape("--probe")) "prints the exact recovery command to re-run"
-# N4: the probe command must be ONE copy-pasteable line (a trailing ^ used to
+# The probe command must be ONE copy-pasteable line (a trailing ^ used to
 # join the following echo lines into it, printing literal "echo" words).
 $probeLines = @($r.Output -split "`r?`n" | Where-Object { $_ -match [regex]::Escape("--probe") })
 $probeCmd = "docker compose run --rm blackvault node scripts/rotate-encryption-key.mjs --probe --old-key-file /run/secrets/blackvault_encryption_key --new-key-file /run/secrets/blackvault_encryption_key.new"
 Assert ($probeLines.Count -eq 1) "the probe command is printed on exactly one line (got $($probeLines.Count))"
 Assert (($probeLines.Count -eq 1) -and ($probeLines[0].Trim() -ceq $probeCmd)) "that line is exactly the runnable probe command, nothing else on it"
-# N1: step 2 moves the OLD key aside BEFORE moving .new into place.
+# Step 2 moves the OLD key aside BEFORE moving .new into place.
 $mOld = [regex]::Match($r.Output, '(?m)^\s*move /y secrets\\blackvault_encryption_key secrets\\blackvault_encryption_key\.old-\d{8}-\d{6}\r?$')
 $mNew = [regex]::Match($r.Output, '(?m)^\s*move /y secrets\\blackvault_encryption_key\.new secrets\\blackvault_encryption_key\r?$')
 Assert ($mOld.Success -and $mNew.Success -and $mOld.Index -lt $mNew.Index) "NEW recovery: moves the OLD key to .old-<ts> first, then .new into place"
-# N2: step 3 renames, never deletes.
+# Step 3 renames, never deletes.
 Assert ($r.Output -match '(?m)^\s*move /y secrets\\blackvault_encryption_key\.new secrets\\blackvault_encryption_key\.new\.unused-\d{8}-\d{6}\r?$') "OLD recovery: renames .new to .new.unused-<ts>"
 Assert ($r.Output -notmatch '(?m)^\s*del ') "no recovery line deletes a key file"
-# Final review F5: the NEITHER answer has its own recovery step.
+# The NEITHER answer has its own recovery step.
 Assert ($r.Output -match "4\. If it answers NEITHER: secrets\\blackvault_encryption_key is not this database's key\.") "recovery text has step 4 for a NEITHER answer"
 Assert ($r.Output -match "Restore the right key file as secrets\\blackvault_encryption_key, then run the probe again\.") "step 4 says to restore the right key file and probe again"
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario RK6e
-Write-Scenario "rotate-key.bat - the rotation refuses up front (exit 3, wrong key file): no probe, .new set aside, key untouched, NOT restarted (final review F5)"
+Write-Scenario "rotate-key.bat - the rotation refuses up front (exit 3, wrong key file): no probe, .new set aside, key untouched, NOT restarted"
 $d = New-RotateSandbox "rotate-refused-exit3" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_RUN_EXIT" = "3"; "BV_STUB_PROBE_ANSWER" = "NEITHER" }
@@ -1914,10 +1914,10 @@ Assert ((Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw) -e
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario RK6f
-# Spec 3b Task 5: the probe prints a SECOND line, "FILES old=<n> new=<n> rot=<n>".
+# The probe prints a SECOND line, "FILES old=<n> new=<n> rot=<n>".
 # Only the first line is the answer (a bare `for /f ... do set` kept the LAST
 # line); the staged .rot count is reported and left to the app's startup.
-Write-Scenario "rotate-key.bat - two-line probe answers NEW with staged .rot files: first line decides, swap completes, .rot files reported as finished at startup (spec 3b)"
+Write-Scenario "rotate-key.bat - two-line probe answers NEW with staged .rot files: first line decides, swap completes, .rot files reported as finished at startup"
 $d = New-RotateSandbox "rotate-probe-files-new" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_FAIL_ON" = "run"; "BV_STUB_PROBE_ANSWER" = "NEW"; "BV_STUB_PROBE_FILES" = "FILES old=3 new=0 rot=3" }
@@ -1930,7 +1930,7 @@ Assert ((Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw).Tr
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario RK6g
-Write-Scenario "rotate-key.bat - two-line probe answers NEW with rot=0: no .rot line, swap completes (spec 3b)"
+Write-Scenario "rotate-key.bat - two-line probe answers NEW with rot=0: no .rot line, swap completes"
 $d = New-RotateSandbox "rotate-probe-files-new-norot" -WithSnapshot
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_FAIL_ON" = "run"; "BV_STUB_PROBE_ANSWER" = "NEW"; "BV_STUB_PROBE_FILES" = "FILES old=0 new=3 rot=0" }
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
@@ -1939,7 +1939,7 @@ Assert ($r.Output -match "Key rotation complete") "completes the swap"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------------------- scenario RK6h
-Write-Scenario "rotate-key.bat - two-line probe answers OLD: the first line alone picks the OLD branch (spec 3b)"
+Write-Scenario "rotate-key.bat - two-line probe answers OLD: the first line alone picks the OLD branch"
 $d = New-RotateSandbox "rotate-probe-files-old" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_FAIL_ON" = "run"; "BV_STUB_PROBE_ANSWER" = "OLD"; "BV_STUB_PROBE_FILES" = "FILES old=3 new=0 rot=0" }
@@ -1951,13 +1951,13 @@ Assert ($r.StubLog -match "compose start blackvault") "restarted on the old key"
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario RK7
-Write-Scenario "rotate-key.bat - the key-file swap itself fails (locked file): exact recovery text, no restart, exits 1 (I1)"
+Write-Scenario "rotate-key.bat - the key-file swap itself fails (locked file): exact recovery text, no restart, exits 1"
 $d = New-RotateSandbox "rotate-swap-fails" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $keyPath = Join-Path $d "secrets\blackvault_encryption_key"
 # Holds an exclusive lock on the active key file for the run's duration, so
 # `move /y` on it fails with a real Windows sharing violation — the one
-# Windows failure window task-6-review.md flagged as untested.
+# Windows failure window that needs a real lock.
 $lockFlag = Join-Path $Sandboxes "rotate-swap-fails.locked"
 $lockJob = Start-FileLockJob -Path $keyPath -Flag $lockFlag
 try {
@@ -1973,7 +1973,7 @@ Assert ($r.StubLog -notmatch "compose start blackvault") "did NOT restart on an 
 Assert ((Get-Content $keyPath -Raw) -eq $keyBefore) "the active key file still holds the ORIGINAL key (the first move never completed)"
 Assert (Test-Path (Join-Path $d "secrets\blackvault_encryption_key.new")) ".new still holds the key the database is now actually encrypted with"
 Assert (@(Get-ChildItem (Join-Path $d "secrets") -Filter "blackvault_encryption_key.old-*").Count -eq 0) "no .old file was created (the first move failed before renaming anything)"
-# N1: the OLD key is moved aside first, then .new into place.
+# The OLD key is moved aside first, then .new into place.
 $mOld = [regex]::Match($r.Output, '(?m)^\s*move /y secrets\\blackvault_encryption_key secrets\\blackvault_encryption_key\.old-\d{8}-\d{6}\r?$')
 $mNew = [regex]::Match($r.Output, '(?m)^\s*move /y secrets\\blackvault_encryption_key\.new secrets\\blackvault_encryption_key\r?$')
 Assert ($mOld.Success -and $mNew.Success -and $mOld.Index -lt $mNew.Index) "recovery text moves the OLD key to .old-<ts> BEFORE moving .new into place"
@@ -1988,7 +1988,7 @@ Assert (-not (Test-Path (Join-Path $d "secrets\blackvault_encryption_key.new")))
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario RK7b
-Write-Scenario "rotate-key.bat - the SECOND key-file move fails (.new locked): :swap_failed_2 text, no restart, exits 1 (fix round 2, N5)"
+Write-Scenario "rotate-key.bat - the SECOND key-file move fails (.new locked): :swap_failed_2 text, no restart, exits 1"
 $d = New-RotateSandbox "rotate-swap2-fails" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $keyPath = Join-Path $d "secrets\blackvault_encryption_key"
@@ -2021,7 +2021,7 @@ Assert ((Test-Path $keyPath) -and (Get-Content $keyPath -Raw).Trim() -eq $newKey
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario RK7c
-Write-Scenario "rotate-key.bat - rotation and swap succeed but the restart fails: :restart_after_swap_failed, no 'complete' banner, exits 1 (fix round 2, N5)"
+Write-Scenario "rotate-key.bat - rotation and swap succeed but the restart fails: :restart_after_swap_failed, no 'complete' banner, exits 1"
 $d = New-RotateSandbox "rotate-restart-fails" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BV_STUB_FAIL_ON" = "start" }
@@ -2038,7 +2038,7 @@ Assert (-not (Test-Path (Join-Path $d "secrets\blackvault_encryption_key.new")))
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario RK8
-Write-Scenario "rotate-key.bat - a stale .new from an earlier run exists: refuses before stopping anything, never touches it (fix round 2, N2)"
+Write-Scenario "rotate-key.bat - a stale .new from an earlier run exists: refuses before stopping anything, never touches it"
 $d = New-RotateSandbox "rotate-stale-new" -WithSnapshot
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
 $stale = Join-Path $d "secrets\blackvault_encryption_key.new"
@@ -2052,7 +2052,7 @@ Assert ((Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw) -e
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario RK9
-Write-Scenario "rotate-key.bat - the key is held in BLACKVAULT_ENCRYPTION_KEY (.env): refuses before stopping anything (final review N1)"
+Write-Scenario "rotate-key.bat - the key is held in BLACKVAULT_ENCRYPTION_KEY (.env): refuses before stopping anything"
 $d = New-RotateSandbox "rotate-envkey-file" -WithSnapshot
 Set-Content -Path (Join-Path $d ".env") -Value ("BLACKVAULT_ENCRYPTION_KEY=" + ("cd" * 32)) -Encoding Ascii
 $keyBefore = Get-Content (Join-Path $d "secrets\blackvault_encryption_key") -Raw
@@ -2117,7 +2117,7 @@ Assert (Test-Path $marker) "the marker is not removed by the script"
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario RK9b
-Write-Scenario "rotate-key.bat - BLACKVAULT_ENCRYPTION_KEY set in the console: refuses the same way (final review N1)"
+Write-Scenario "rotate-key.bat - BLACKVAULT_ENCRYPTION_KEY set in the console: refuses the same way"
 $d = New-RotateSandbox "rotate-envkey-console" -WithSnapshot
 $r = Invoke-Bat -Dir $d -Script "rotate-key.bat" -EnvVars @{ "BLACKVAULT_ENCRYPTION_KEY" = ("cd" * 32) }
 Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
@@ -2126,7 +2126,7 @@ Assert ([string]::IsNullOrWhiteSpace($r.StubLog)) "docker was never invoked (not
 Show-EvidenceIfFailed $r
 
 # =============================================================================
-#            field encryption (Task 7): key file, pre-upgrade snapshot
+#            field encryption key file, pre-upgrade snapshot
 # =============================================================================
 $BoxLine = "BACK THIS FILE UP. Without it your serial numbers and NFA records cannot be recovered."
 
@@ -2207,7 +2207,7 @@ Assert ($r.StubLog -match "compose up -d") "started the existing configuration"
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario K4
-Write-Scenario "install.bat - re-run with the key in .env (BLACKVAULT_ENCRYPTION_KEY): NO key file is created (final review N1)"
+Write-Scenario "install.bat - re-run with the key in .env (BLACKVAULT_ENCRYPTION_KEY): NO key file is created"
 $d = New-Sandbox "key-install-envkey"
 Set-SqliteInstall $d "7093"
 Add-Content -Path (Join-Path $d ".env") -Value ("BLACKVAULT_ENCRYPTION_KEY=" + ("cd" * 32)) -Encoding Ascii
@@ -2245,7 +2245,7 @@ Assert (($iBuild -ge 0) -and ($iStop -gt $iBuild) -and ($iUp -gt $iStop)) "order
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario U1b
-Write-Scenario "update.bat - the key is in .env (BLACKVAULT_ENCRYPTION_KEY): NO key file is created, the update completes (final review N1)"
+Write-Scenario "update.bat - the key is in .env (BLACKVAULT_ENCRYPTION_KEY): NO key file is created, the update completes"
 $origin = New-GitRemote "key-update-envkey" (Join-Path $RepoRoot "update.bat")
 $work = New-WorkingClone $origin "key-update-envkey"
 Set-SqliteInstall $work "7094"
@@ -2364,7 +2364,7 @@ Assert ($r.Output -match ("CWD=" + [regex]::Escape($d) + "\r?\n")) "the caller's
 Show-EvidenceIfFailed $r
 
 # =============================================================================
-#                   Task 4: update scripts snapshot the uploads folder
+#                   update scripts snapshot the uploads folder
 # =============================================================================
 # scripts\db-snapshot.bat also copies DATA_DIR\uploads into
 # backups\uploads-<TS>\ before update.bat starts the new image, and leaves
@@ -2388,7 +2388,7 @@ function Get-UploadsBackups([string]$Dir) {
 }
 
 # ---------------------------------------------------------------- scenario UP1
-Write-Scenario "update.bat - Task 4: snapshots the uploads folder byte-for-byte before the new image starts, ACL-restricted, and the marker reaches the container's environment"
+Write-Scenario "update.bat - snapshots the uploads folder byte-for-byte before the new image starts, ACL-restricted, and the marker reaches the container's environment"
 $origin = New-GitRemote "uploads-up1" (Join-Path $RepoRoot "update.bat")
 $work = New-WorkingClone $origin "uploads-up1"
 Set-SqliteInstall $work "7040"
@@ -2409,7 +2409,7 @@ Assert (-not (Test-Path (Join-Path $work "backups\.uploads-snapshot-marker"))) "
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UP2
-Write-Scenario "update.bat - Task 4: an empty uploads folder still succeeds, takes no snapshot, and passes no marker"
+Write-Scenario "update.bat - an empty uploads folder still succeeds, takes no snapshot, and passes no marker"
 $origin = New-GitRemote "uploads-up2" (Join-Path $RepoRoot "update.bat")
 $work = New-WorkingClone $origin "uploads-up2"
 Set-SqliteInstall $work "7041" # data\uploads exists (Set-SqliteInstall creates it) and is empty
@@ -2420,7 +2420,7 @@ Assert ($r.StubLog -match [regex]::Escape("ENV BLACKVAULT_UPLOADS_SNAPSHOT=[]"))
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UP3
-Write-Scenario "update.bat - Task 4: a failed uploads copy (a locked file) exits non-zero, stops the update, restarts the OLD container, and never starts the new image"
+Write-Scenario "update.bat - a failed uploads copy (a locked file) exits non-zero, stops the update, restarts the OLD container, and never starts the new image"
 $origin = New-GitRemote "uploads-up3" (Join-Path $RepoRoot "update.bat")
 $work = New-WorkingClone $origin "uploads-up3"
 Set-SqliteInstall $work "7042"
@@ -2445,10 +2445,10 @@ Assert (@(Get-ChildItem (Join-Path $work "backups") -Filter "uploads-*.partial" 
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UP4
-# Final review FIX 7: like scripts/uploads-snapshot.sh, the Windows copy leaves
+# Like scripts/uploads-snapshot.sh, the Windows copy leaves
 # out the app's own plain-text .pre-encryption-* folders and the *.tmp / *.rot
 # work files, so they are not copied again on every update.
-Write-Scenario "update.bat - final review FIX 7: the uploads snapshot skips .pre-encryption-* folders and *.tmp / *.rot files"
+Write-Scenario "update.bat - the uploads snapshot skips .pre-encryption-* folders and *.tmp / *.rot files"
 $origin = New-GitRemote "uploads-up4" (Join-Path $RepoRoot "update.bat")
 $work = New-WorkingClone $origin "uploads-up4"
 Set-SqliteInstall $work "7043"
@@ -2476,9 +2476,9 @@ Assert (Test-Path (Join-Path $up4 ".pre-encryption-x\a.jpg")) "the skipped files
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UP5
-# Final review FIX 5: a BLACKVAULT_UPLOADS_SNAPSHOT inherited from the caller
+# A BLACKVAULT_UPLOADS_SNAPSHOT inherited from the caller
 # never reaches the `up` that starts the new image.
-Write-Scenario "update.bat - final review FIX 5: an inherited BLACKVAULT_UPLOADS_SNAPSHOT is cleared before 'up'"
+Write-Scenario "update.bat - an inherited BLACKVAULT_UPLOADS_SNAPSHOT is cleared before 'up'"
 $origin = New-GitRemote "uploads-up5" (Join-Path $RepoRoot "update.bat")
 $work = New-WorkingClone $origin "uploads-up5"
 Set-SqliteInstall $work "7044" # empty uploads: no marker of its own
@@ -2489,7 +2489,7 @@ Assert (-not ($r.StubLog -match "uploads-stale")) "the inherited value never rea
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario E1
-# Fix round 1 (I4). Releases before this one stored install.bat/update.bat
+# Releases before this one stored install.bat/update.bat
 # with CRLF IN THE INDEX under `*.bat text eol=crlf`, so Git reports them
 # modified and a pull that changes them aborts. update.bat's
 # :clear_eol_only_change must let that pull through without rewriting a byte.
@@ -2515,7 +2515,7 @@ function Add-CrlfBatChange([string]$Origin) {
   Set-CrlfIndexedBats $Origin "a newer release changes both .bat files"
 }
 
-Write-Scenario "update.bat - CRLF in the index, line endings only: the pull of a release changing both .bat files goes through (fix round 1, I4)"
+Write-Scenario "update.bat - CRLF in the index, line endings only: the pull of a release changing both .bat files goes through"
 $origin = New-CrlfIndexRemote "eol-only"
 $work = New-WorkingClone $origin "eol-only"
 Set-SqliteInstall $work "7040"
@@ -2534,7 +2534,7 @@ Assert (-not (Test-Path (Join-Path $work ".git\info\attributes"))) "the temporar
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario E2
-Write-Scenario "update.bat - a REAL local edit to install.bat is left alone (fix round 1, I4)"
+Write-Scenario "update.bat - a REAL local edit to install.bat is left alone"
 $origin = New-CrlfIndexRemote "eol-real-edit"
 $work = New-WorkingClone $origin "eol-real-edit"
 Set-SqliteInstall $work "7041"
@@ -2549,7 +2549,7 @@ Assert ($r.ExitCode -eq 1) "the pull refused, so update.bat stops with 1 (got $(
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario E3
-Write-Scenario "update.bat - self-heal: override lines left by an interrupted run are stripped first, the rest kept (fix round 2)"
+Write-Scenario "update.bat - self-heal: override lines left by an interrupted run are stripped first, the rest kept"
 $origin = New-CrlfIndexRemote "eol-heal"
 $work = New-WorkingClone $origin "eol-heal"
 Set-SqliteInstall $work "7042"
@@ -2575,7 +2575,7 @@ $lf = 0; for ($i = 0; $i -lt $ib.Length; $i++) { if ($ib[$i] -eq 10) { $lf++ } }
 Assert (($lf -gt 0) -and ($crlf -eq $lf)) "a fresh checkout of install.bat is all CRLF ($crlf of $lf line ends)"
 Show-EvidenceIfFailed $r
 
-Write-Scenario "update.bat - self-heal: a file holding ONLY override lines is removed (fix round 2)"
+Write-Scenario "update.bat - self-heal: a file holding ONLY override lines is removed"
 $origin = New-CrlfIndexRemote "eol-heal-only"
 $work = New-WorkingClone $origin "eol-heal-only"
 Set-SqliteInstall $work "7043"
@@ -2588,7 +2588,7 @@ Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario E4
-Write-Scenario "update.bat - the attributes backup cannot be written (backup path locked): skips the fix, leaves the file untouched, no override left (fix round 2)"
+Write-Scenario "update.bat - the attributes backup cannot be written (backup path locked): skips the fix, leaves the file untouched, no override left"
 $origin = New-CrlfIndexRemote "eol-copy-fails"
 $work = New-WorkingClone $origin "eol-copy-fails"
 Set-SqliteInstall $work "7044"
@@ -2614,7 +2614,7 @@ Assert ($r.ExitCode -eq 1) "the pull then refuses as before, exit 1 (got $($r.Ex
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario E5
-Write-Scenario "update.bat - an attributes file without a final newline: the override still applies and the file is restored byte for byte (fix round 2)"
+Write-Scenario "update.bat - an attributes file without a final newline: the override still applies and the file is restored byte for byte"
 $origin = New-CrlfIndexRemote "eol-no-newline"
 $work = New-WorkingClone $origin "eol-no-newline"
 Set-SqliteInstall $work "7045"
@@ -2631,7 +2631,7 @@ Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
 Show-EvidenceIfFailed $r
 
 # ──────────────────────────────────────────────────────────────────────────
-# README one-time recovery command (fix round 1, I2): the README documents
+# README one-time recovery command: the README documents
 # TWO commands (POSIX in README.md, and this Windows one), each wrapped in
 # `<!-- readme-recovery-<platform>:start/end -->` HTML comments so a test can
 # pull the ACTUAL documented text out of README.md and run it, instead of a
@@ -2661,7 +2661,7 @@ function Get-ReadmeBlock([string]$Marker) {
 # README.md, same as a real reader would copy it from GitHub).
 $windowsRecoveryBlock = Get-ReadmeBlock "windows"
 
-# Final review FIX 5 (Task 8 MUST-FIX): E6/E7 start from the PRE-RELEASE
+# The README recovery scenarios start from the PRE-RELEASE
 # update.bat (develop 663523c, kept byte for byte in scripts\fixtures), as
 # every real reader's clone does. With the CURRENT update.bat in the clone a
 # broken README block still passed: its failed `git pull` fell through to
@@ -2679,7 +2679,7 @@ Assert ($windowsRecoveryBlock -match "git pull") "premise: the extracted Windows
 Assert ($windowsRecoveryBlock -match "update\.bat") "premise: the extracted Windows block runs update.bat"
 
 # -------------------------------------------------------------- scenario E6
-Write-Scenario "README recovery command (Windows block, extracted verbatim from README.md) - CRLF-dirty clone: the pull succeeds (fix round 1, I2)"
+Write-Scenario "README recovery command (Windows block, extracted verbatim from README.md) - CRLF-dirty clone: the pull succeeds"
 $origin = New-CrlfIndexRemote "readme-recovery-windows" $PreReleaseUpdateBat
 $work = New-WorkingClone $origin "readme-recovery-windows"
 Set-SqliteInstall $work "7046"
@@ -2705,7 +2705,7 @@ Assert (Test-Path (Join-Path $work "secrets\blackvault_encryption_key")) "the up
 Show-EvidenceIfFailed $r
 
 # -------------------------------------------------------------- scenario E7
-Write-Scenario "README recovery command (Windows block) - restores an EXISTING .git\info\attributes byte for byte (fix round 1, I2)"
+Write-Scenario "README recovery command (Windows block) - restores an EXISTING .git\info\attributes byte for byte"
 $origin = New-CrlfIndexRemote "readme-recovery-windows-attrs" $PreReleaseUpdateBat
 $work = New-WorkingClone $origin "readme-recovery-windows-attrs"
 Set-SqliteInstall $work "7047"
@@ -2723,7 +2723,7 @@ Assert ([IO.File]::ReadAllText($attrs) -eq "*.png binary`r`n") "the pre-existing
 Show-EvidenceIfFailed $r
 
 # ══════════════════════════════════════════════════════════════════════════
-# backup.bat (full backups, Task 6)
+# backup.bat (full backups)
 # ══════════════════════════════════════════════════════════════════════════
 # The docker stub stands in for the backup program: it records the argv it
 # was called with (the stub log), every byte it got on standard input
@@ -2959,7 +2959,7 @@ foreach ($outside in @((Join-Path $Sandboxes $name), (Join-Path $d "data\$name")
   Assert ($r.ExitCode -eq 1 -and $r.Output -match "ERROR: --verify: .* is not in the backup folder" -and @(Get-BackupCalls $r).Count -eq 0) "refused: $outside (exit $($r.ExitCode))"
   Show-EvidenceIfFailed $r
 }
-# Fix round 1: for /f skips a value that starts with ";" (its default eol
+# for /f skips a value that starts with ";" (its default eol
 # character), so ";a b.bvb" used to pass the character check and reach the
 # backup program as extra arguments. A leading ";" is refused outright.
 foreach ($badName in @("-x.bvb", "a b.bvb", "a;b.bvb", ";a b.bvb", ";x.bvb")) {
@@ -3013,7 +3013,7 @@ Assert ($got -eq "$BackupPass`n") "the passphrase arrived on stdin"
 Show-EvidenceIfFailed $r
 
 # ══════════════════════════════════════════════════════════════════════════
-# restore.bat (full restore, Task 7)
+# restore.bat (full restore)
 # ══════════════════════════════════════════════════════════════════════════
 # REAL here: restore.bat and scripts\db-snapshot.bat (the snapshot is really
 # copied into backups\). STUBBED: the check program (full-backup.mjs
@@ -3031,7 +3031,7 @@ Show-EvidenceIfFailed $r
 # "no console: exit 1 at once" can be run for both.
 #
 # restore.bat starts docker through the SAME PowerShell line as backup.bat.
-# Ruling R27: ONE PowerShell process reads the passphrase once, runs the
+# ONE PowerShell process reads the passphrase once, runs the
 # check, then steps 5-7 (restore.bat again, in a child cmd.exe), then the
 # restore. What these scenarios prove of that: both programs get the
 # passphrase file's bytes on stdin (RS1), the docker calls keep their order
@@ -3147,13 +3147,13 @@ function Get-StepIndex([string[]]$Steps, [string]$Pattern) {
   return -1
 }
 
-# The restore-<time>-RECOVERY.txt files in backups\ (ruling R25).
+# The restore-<time>-RECOVERY.txt files in backups\.
 function Get-RecoveryFiles([string]$Dir) {
   return @(Get-Backups $Dir | Where-Object { $_ -match '^restore-\d{8}-\d{6}-RECOVERY\.txt$' })
 }
 
 # The HOST uploads folder of a restore sandbox: where the stub leaves the
-# "database step started" marker (ruling R24) when a scenario asks for it.
+# "database step started" marker when a scenario asks for it.
 function Get-UploadsDir([string]$Dir) { return (Join-Path $Dir "data\uploads") }
 
 $RestoreCallPattern = '^compose run --rm -T --name blackvault-restore-(\d{8}-\d{6}) blackvault node dist/scripts/full-restore\.mjs --stamp \1 ' + [regex]::Escape($RestoreName) + '$'
@@ -3171,13 +3171,13 @@ $iStop = Get-StepIndex $steps '^compose stop blackvault$'
 $iRestore = Get-StepIndex $steps $RestoreCallPattern
 $iUp = Get-StepIndex $steps '^compose up -d$'
 $during = if (Test-Path (Join-Path $d "__recovery-during.txt")) { [IO.File]::ReadAllText((Join-Path $d "__recovery-during.txt")) } else { "" }
-Assert ($during -match "BlackVault restore \d{8}-\d{6}: RECOVERY") "R25: the recovery file existed WHILE the restore ran"
-Assert ($during -match "database: backups\\blackvault-\d{8}-\d{6}\.db" -and $during -match "docker stop blackvault-restore-\d{8}-\d{6}" -and $during -match "/bv-snapshot-restore\.sh clear-marker /app/uploads \d{8}-\d{6}") "R25: it names the snapshot, the container to stop, and the rollback commands"
+Assert ($during -match "BlackVault restore \d{8}-\d{6}: RECOVERY") "the recovery file existed WHILE the restore ran"
+Assert ($during -match "database: backups\\blackvault-\d{8}-\d{6}\.db" -and $during -match "docker stop blackvault-restore-\d{8}-\d{6}" -and $during -match "/bv-snapshot-restore\.sh clear-marker /app/uploads \d{8}-\d{6}") "it names the snapshot, the container to stop, and the rollback commands"
 Assert ($during -match "/bv-snapshot-restore\.sh state /app/uploads \d{8}-\d{6}" -and $during -match "complete\s+The restore FINISHED" -and $during -match "started\s+The restore had reached the database" -and $during -match "untouched\s+The restore never reached the database") "R28: it tells the three states apart, and how to find out which one it is"
 Assert ($during -match "(?m)^  docker compose run [^\r\n]* /bv-snapshot-restore\.sh uploads /app/uploads \d{8}-\d{6} /bv-backups/uploads-\d{8}-\d{6} && docker compose run [^\r\n]* /bv-snapshot-restore\.sh sqlite [^\r\n]* && docker compose run [^\r\n]* /bv-snapshot-restore\.sh clear-marker /app/uploads \d{8}-\d{6}\s*$") "the rollback is ONE command line joined with &&: clear-marker runs only if the uploads and the database lines worked"
 Assert ($during -notmatch "(?m)^  docker compose run [^&\r\n]* /bv-snapshot-restore\.sh clear-marker ") "clear-marker is never a line of its own"
-Assert ($r.Output.Contains("How to put it back is in")) "R25: it was printed before the restore started"
-Assert (@(Get-RecoveryFiles $d).Count -eq 0) "R25: it is gone after a successful restore"
+Assert ($r.Output.Contains("How to put it back is in")) "it was printed before the restore started"
+Assert (@(Get-RecoveryFiles $d).Count -eq 0) "it is gone after a successful restore"
 Assert ($iVerify -eq 0) "the first call is the check: '$RestoreVerify' (index $iVerify)"
 Assert ($iStop -gt $iVerify -and $iRestore -gt $iStop -and $iUp -gt $iRestore) "order: check ($iVerify), stop ($iStop), restore in a NAMED container ($iRestore), start ($iUp)"
 Assert (@($steps | Where-Object { $_ -match "full-restore\.mjs|full-backup\.mjs" } | Where-Object { $_ -match "--user|--no-deps" }).Count -eq 0) "the two program calls have no --user and no --no-deps"
@@ -3222,7 +3222,7 @@ Assert ($iUploads -gt $iRestore) "first the uploads are put back from backups\$u
 Assert ($iDb -gt $iUploads) "then the database is put back from backups\$dbSnap, as root, backups mounted read-only (index $iDb)"
 Assert ($iClear -gt $iDb) "then the marker is cleared (index $iClear)"
 Assert ($iUp -gt $iClear) "then BlackVault is started (index $iUp)"
-Assert (@(Get-RecoveryFiles $d).Count -eq 0) "R25: the recovery file is gone after a successful rollback"
+Assert (@(Get-RecoveryFiles $d).Count -eq 0) "the recovery file is gone after a successful rollback"
 Assert ($r.Output -match "ERROR: the restore failed \(the reason is above\)\. The database and the uploads were put back from the snapshot taken before it \(backups\\blackvault-\d{8}-\d{6}\.db\), so nothing is changed\. BlackVault was started again\.") "the last line says it was rolled back and nothing is changed"
 Assert ($r.Output.Contains("full-restore: [stub] failed.")) "the program's own reason is shown"
 Show-EvidenceIfFailed $r
@@ -3237,7 +3237,7 @@ $steps = @(Get-RestoreSteps $r)
 Assert ((Get-StepIndex $steps '^compose up -d$') -eq -1) "BlackVault was NOT started"
 Assert (@($steps | Where-Object { $_ -match "bv-snapshot-restore\.sh (sqlite|uploads) " }).Count -eq 2) "both rollback steps were attempted"
 Assert ($r.Output.Contains("ERROR: the restore failed AND the automatic rollback failed (see above). The install may be half restored. BlackVault was NOT started. What to do is in")) "says the rollback failed, the app was not started, and where the recovery file is"
-Assert (@(Get-RecoveryFiles $d).Count -eq 1) "R25: the recovery file stays after a failed rollback"
+Assert (@(Get-RecoveryFiles $d).Count -eq 1) "the recovery file stays after a failed rollback"
 Assert ((Get-StepIndex $steps 'bv-snapshot-restore\.sh clear-marker') -eq -1) "the marker is not cleared after a failed rollback"
 Assert ($r.Output -match "database: backups\\blackvault-\d{8}-\d{6}\.db") "names the database snapshot"
 Assert ($r.Output -match "uploads:\s+backups\\uploads-\d{8}-\d{6}") "names the uploads snapshot"
@@ -3351,7 +3351,7 @@ Assert ([IO.File]::ReadAllText((Join-Path $d "data\db\vault.db")) -eq "the datab
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario RS9
-Write-Scenario "restore.bat - R24: the restore fails BEFORE reaching the database (no marker, SQLite): only the uploads are checked; NO database rollback command; the database file is untouched"
+Write-Scenario "restore.bat - the restore fails BEFORE reaching the database (no marker, SQLite): only the uploads are checked; NO database rollback command; the database file is untouched"
 $d = New-RestoreSandbox "restore-fails-early"
 $pf = New-PassFile $d "$BackupPass`n"
 $r = Invoke-Restore $d "$RestoreName --yes --passphrase-file `"$pf`"" @{ "BV_STUB_RESTORE_EXIT" = "1"; "BV_STUB_RESTORE_STDERR" = "full-restore: [stub] refused. Nothing was changed." }
@@ -3366,7 +3366,7 @@ Assert (@(Get-RecoveryFiles $d).Count -eq 0) "the recovery file is gone"
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario RS10
-Write-Scenario "restore.bat - R25: a recovery file left by an earlier restore blocks a new one before docker is called; DATA_DIR set in the console and different from .env is refused too"
+Write-Scenario "restore.bat - a recovery file left by an earlier restore blocks a new one before docker is called; DATA_DIR set in the console and different from .env is refused too"
 $d = New-RestoreSandbox "restore-blocked"
 $pf = New-PassFile $d "$BackupPass`n"
 New-Item -ItemType Directory -Force -Path (Join-Path $d "backups") | Out-Null
@@ -3397,7 +3397,7 @@ Assert (($steps | Select-Object -Last 1) -eq "compose up -d") "BlackVault is sta
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario RS12
-# Task 7 re-review, item 3. restore.bat used to call this state "started" and
+# restore.bat used to call this state "started" and
 # put the PostgreSQL database back; had the restore in fact finished, that
 # gave old records with new files. Now, as restore.sh: nothing blindly.
 Write-Scenario "restore.bat - the uploads folder is not there to look into (PostgreSQL): how far the restore got is unknown, so NOTHING is rolled back, BlackVault is NOT started, the recovery file stays and is shown"
@@ -3419,7 +3419,7 @@ Assert (@(Get-RecoveryFiles $d).Count -eq 1) "the recovery file stays"
 Show-EvidenceIfFailed $r
 
 # --------------------------------------------------------------- scenario RS13
-# Ruling R27: BV_RESTORE_PHASE is how the PowerShell step re-enters
+# BV_RESTORE_PHASE is how the PowerShell step re-enters
 # restore.bat for steps 5-7. Left set in a console, it must not send a
 # user's run into the middle of the script.
 Write-Scenario "restore.bat - BV_RESTORE_PHASE set in the console: refused with one line before docker is called"
@@ -3862,7 +3862,7 @@ Show-EvidenceIfFailed $r
 foreach ($f in $recovery) { Set-ItemProperty -Path (Join-Path $d "backups\$f") -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue }
 
 # ══════════════════════════════════════════════════════════════════════════
-# reencrypt-files.bat (Task 8)
+# reencrypt-files.bat
 # ══════════════════════════════════════════════════════════════════════════
 # REAL here: reencrypt-files.bat. STUBBED: docker - `compose ps`, `compose
 # stop`, `compose start`, and the re-encryption program (any `compose run ...
@@ -4027,7 +4027,7 @@ Assert (@(Get-ChildItem -Force $elsewhere).Count -eq 1) "nothing was written bes
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario RF7
-Write-Scenario "reencrypt-files.bat - stop fails: exit 1 and the program is never started; the restart fails after a good run, or after a run that changed nothing: exit 1, saying only starting BlackVault failed (ruling R31)"
+Write-Scenario "reencrypt-files.bat - stop fails: exit 1 and the program is never started; the restart fails after a good run, or after a run that changed nothing: exit 1, saying only starting BlackVault failed"
 $d = New-ReencryptSandbox "reencrypt-stop-start-fail"
 $kf = New-PassFile $d "$OldKey`n" "old.key"
 $r = Invoke-Reencrypt $d "--from-key-file `"$kf`"" @{ "BV_STUB_APP_RUNNING" = "1"; "BV_STUB_FAIL_ON" = "stop" }

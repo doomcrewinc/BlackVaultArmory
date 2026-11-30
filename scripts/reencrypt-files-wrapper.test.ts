@@ -504,7 +504,7 @@ describe("reencrypt-files.bat (static checks; executed only by the Windows CI jo
   it("the Windows harness runs it (RF1–RF8), printing the evidence whenever a check fails, and the docker stub knows the program", () => {
     const harness = fs.readFileSync(path.join(ROOT, "scripts/ci/windows/Test-WindowsInstallers.ps1"), "utf8");
     for (let i = 1; i <= 8; i++) expect(harness).toContain(`scenario RF${i}\r\n`);
-    const section = harness.slice(harness.indexOf("# reencrypt-files.bat (Task 8)"), harness.indexOf("# ================================================================ image mode"));
+    const section = harness.slice(harness.indexOf("# reencrypt-files.bat"), harness.indexOf("# ================================================================ image mode"));
     expect(section.length).toBeGreaterThan(0);
     const runs = section.match(/^\s*\$r = Invoke-Reencrypt /gm) ?? [];
     const evidence = section.match(/^\s*Show-EvidenceIfFailed \$r/gm) ?? [];
