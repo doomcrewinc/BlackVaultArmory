@@ -73,3 +73,6 @@ node_modules/
 /backups/
 # One line per completed update, written by update.sh / update.bat.
 /update-history.log
+
+# git worktrees that coding agents create inside the checkout
+/.claude/worktrees/

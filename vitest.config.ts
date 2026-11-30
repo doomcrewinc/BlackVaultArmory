@@ -45,7 +45,11 @@ export default {
     //
     // defaultExclude is spread rather than retyped so node_modules, dist and
     // the rest of vitest's own defaults keep applying.
-    exclude: [...defaultExclude, "**/.next/**"],
+    //
+    // `.claude/` holds git worktrees of this repository that coding agents
+    // create; each carries its own copy of every test file, so the suite would
+    // run those copies too.
+    exclude: [...defaultExclude, "**/.next/**", ".claude/**"],
   },
   resolve: {
     alias: {
