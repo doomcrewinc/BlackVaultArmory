@@ -32,7 +32,7 @@ vi.mock("@/lib/prisma", async () => {
 
 import type { PrismaClient } from "@prisma/client";
 import * as prismaModule from "@/lib/prisma";
-import { PASS_MAX_UPLOADS, PASS_ROW_RETENTION_DAYS, closePass, createPass, findPass, returnSlot, takeSlot } from "./pass";
+import { PASS_MAX_UPLOADS, PASS_ROW_RETENTION_DAYS, closePass, createPass, findLivePass, findPass, returnSlot, takeSlot } from "./pass";
 
 const holder = (prismaModule as unknown as { __holder: { current: PrismaClient } }).__holder;
 const PG_URL = process.env.BV_TEST_POSTGRES_URL;
@@ -131,6 +131,18 @@ function suite(getClient: () => PrismaClient) {
     expect(ids).toContain("kept-recent");
     expect(ids).toContain(first.id);
     expect(ids).toHaveLength(3);
+  });
+
+  it("findLivePass finds the pass that still takes uploads, and none once it is closed, expired or signed out", async () => {
+    const pass = await open("item-1");
+    expect(await findLivePass("gear", "item-1", NOW)).toMatchObject({ id: pass.id, createdById: pass.userId });
+    expect(await findLivePass("gear", "item-2", NOW)).toBeNull();
+    expect(await findLivePass("gear", "item-1", new Date(NOW.getTime() + 16 * MINUTE))).toBeNull();
+    await getClient().session.delete({ where: { id: pass.sessionId } });
+    expect(await findLivePass("gear", "item-1", NOW)).toBeNull();
+    const again = await open("item-3");
+    await closePass(again.id, NOW);
+    expect(await findLivePass("gear", "item-3", NOW)).toBeNull();
   });
 
   it("a disabled creator reads as closed", async () => {

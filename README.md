@@ -952,8 +952,14 @@ What a pass cannot do:
 - See, change or delete anything: not the item, not its photos, not other items. The phone page
   shows only the item's name and type.
 - Work after you press **Close pass**, after 15 minutes, after 50 uploads, after you sign out on the
-  computer (the pass belongs to your sign-in), or after you make a new pass for the same item (the
-  old one ends).
+  computer (the pass belongs to your sign-in), or after you press **New link** (the old one ends).
+  The phone page then says the pass has ended and why. Only a link that was never a pass says
+  **This link is not valid**; so does an ended pass's link after 30 days, when its record is removed.
+
+Closing the dialog does not end the pass. Open **Continue on phone** again on that page and it shows
+the same code and the time left. If the item already has an open pass the page cannot show (made in
+another browser tab, before the page was reloaded, or by another account), the dialog says so and
+the phone using it carries on; **New link** ends that pass and shows a new code.
 
 **Anyone who scans the code during those 15 minutes can upload to that item.** Do not show it
 where people you do not trust can see it, and press **Close pass** when you are done. If you are
@@ -961,7 +967,8 @@ behind a reverse proxy, the code is part of the web address, so it can appear in
 log while the pass is open.
 
 Uploads made through a pass are recorded in the audit log under the account that created the
-pass, and the audit log notes that they came from a pass.
+pass, and each entry names the pass it came through. The dialog lists only what arrived through
+its pass, not paperwork or photos added on the computer meanwhile.
 
 The phone must be able to reach BlackVault. If you opened BlackVault on the computer as
 `localhost`, the dialog tells you to open it by the computer's network address first (see

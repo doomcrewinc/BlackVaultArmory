@@ -63,6 +63,26 @@ export async function createPass(opts: {
   return { id: pass.id, token, expiresAt, closedPassIds };
 }
 
+/** The newest pass for the item that still takes uploads, or null. */
+export async function findLivePass(
+  entityType: PhotoEntityType,
+  entityId: string,
+  now: Date = new Date(),
+): Promise<{ id: string; createdById: string; expiresAt: Date } | null> {
+  return prisma.capturePass.findFirst({
+    where: {
+      entityType,
+      entityId,
+      closedAt: null,
+      sessionId: { not: null },
+      expiresAt: { gt: now },
+      uploadCount: { lt: PASS_MAX_UPLOADS },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, createdById: true, expiresAt: true },
+  });
+}
+
 /**
  * Why a pass no longer takes uploads, or null while it is open. `closed`
  * outranks `signed_out` (the session that opened it has ended, which nulls

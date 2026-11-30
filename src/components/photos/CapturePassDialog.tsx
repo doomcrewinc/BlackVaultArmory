@@ -64,6 +64,7 @@ export function CapturePassDialog({ entityType, entityId, onClose }: Props) {
 
   const arrived = pass.photos.length + pass.documents.length;
 
+
   let linkPanel: ReactNode = null;
   if (pass.link) {
     if (pass.ended) {
@@ -167,23 +168,44 @@ export function CapturePassDialog({ entityType, entityId, onClose }: Props) {
 
             <div className="flex flex-wrap gap-2">
               {pass.ended ? (
-                <button type="button" onClick={pass.create} className={PRIMARY}>
+                <button type="button" onClick={pass.newLink} className={PRIMARY}>
                   New pass
                 </button>
               ) : (
-                <button type="button" disabled={pass.closing} onClick={pass.close} className={SECONDARY}>
-                  {pass.closing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Close pass
-                </button>
+                <>
+                  <button type="button" disabled={pass.closing} onClick={pass.close} className={SECONDARY}>
+                    {pass.closing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Close pass
+                  </button>
+                  <button type="button" disabled={pass.closing} onClick={pass.newLink} className={SECONDARY}>
+                    New link
+                  </button>
+                </>
               )}
             </div>
             {!pass.ended && (
-              <p className="text-xs text-vault-text-faint">The pass stays open until it expires or you close it.</p>
+              <p className="text-xs text-vault-text-faint">
+                The pass stays open until it expires or you close it. Closing this window keeps it: open it
+                again for the same link. New link ends this one.
+              </p>
             )}
           </div>
         )}
 
-        {pass.error && !pass.creating && !pass.link && (
+        {pass.openElsewhere && !pass.creating && (
+          <div className="space-y-3">
+            <p className="text-sm text-vault-text">
+              This item already has an open phone link, made in another tab, before this page was reloaded or by
+              another account. A phone using it can carry on until it ends ({clock(pass.secondsLeft)} left).
+            </p>
+            <button type="button" onClick={pass.newLink} className={PRIMARY}>
+              New link
+            </button>
+            <p className="text-xs text-vault-text-faint">New link ends the open one and shows a new one here.</p>
+          </div>
+        )}
+
+        {pass.error && !pass.creating && !pass.link && !pass.openElsewhere && (
           <button type="button" onClick={pass.create} className={PRIMARY}>
             Try again
           </button>

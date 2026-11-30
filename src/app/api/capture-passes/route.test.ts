@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   updateMany: vi.fn(),
   create: vi.fn(),
+  deleteMany: vi.fn(),
+  findFirst: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -17,7 +19,7 @@ vi.mock("@/lib/rate-limit", () => ({ enforceRateLimit: mocks.enforceRateLimit })
 vi.mock("@/lib/audit/events", () => ({ recordEventBestEffort: mocks.record }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create },
+    capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create, findFirst: mocks.findFirst },
     $transaction: mocks.transaction,
   },
 }));
@@ -48,7 +50,8 @@ beforeEach(() => {
   mocks.findMany.mockResolvedValue([]);
   mocks.updateMany.mockResolvedValue({ count: 0 });
   mocks.create.mockResolvedValue({ id: "pass1" });
-  const tx = { capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create } };
+  mocks.findFirst.mockResolvedValue(null);
+  const tx = { capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create, deleteMany: mocks.deleteMany } };
   mocks.transaction.mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => await fn(tx));
 });
 
@@ -115,7 +118,7 @@ describe("POST /api/capture-passes", () => {
   it("records one closed event per pass it replaced, with no token", async () => {
     mocks.findMany.mockResolvedValue([{ id: "old1" }, { id: "old2" }]);
 
-    const res = await POST(req(valid));
+    const res = await POST(req({ ...valid, replace: true }));
     const body = await res.json();
 
     expect(res.status).toBe(201);
@@ -137,6 +140,43 @@ describe("POST /api/capture-passes", () => {
       },
     ]);
     expect(JSON.stringify(mocks.record.mock.calls)).not.toContain(body.token);
+  });
+
+  it("keeps a live pass for the item: 409 with its expiry and id, nothing created or closed", async () => {
+    const expiresAt = new Date(Date.now() + 9 * 60_000);
+    mocks.findFirst.mockResolvedValue({ id: "live1", createdById: "u1", expiresAt });
+    const res = await POST(req(valid));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "This item already has an open phone link.",
+      live: { id: "live1", expiresAt: expiresAt.toISOString() },
+    });
+    expect(mocks.findFirst.mock.calls[0][0].where).toMatchObject({ entityType: "ammo", entityId: "a1", closedAt: null });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it("does not give out the id of another account's live pass", async () => {
+    const expiresAt = new Date(Date.now() + 9 * 60_000);
+    mocks.findFirst.mockResolvedValue({ id: "live2", createdById: "u2", expiresAt });
+    const res = await POST(req(valid));
+    expect(res.status).toBe(409);
+    expect((await res.json()).live).toEqual({ expiresAt: expiresAt.toISOString() });
+  });
+
+  it("replace: true ends the live pass and makes a new one", async () => {
+    mocks.findFirst.mockResolvedValue({ id: "live1", createdById: "u1", expiresAt: new Date(Date.now() + 60_000) });
+    mocks.findMany.mockResolvedValue([{ id: "live1" }]);
+    const res = await POST(req({ ...valid, replace: true }));
+    expect(res.status).toBe(201);
+    expect(mocks.record.mock.calls.map(([, e]) => [e.action, e.changes.passId])).toEqual([
+      ["CAPTURE_PASS_CLOSED", "live1"],
+      ["CAPTURE_PASS_CREATED", "pass1"],
+    ]);
+  });
+
+  it("is 400 when replace is not a boolean", async () => {
+    expect((await POST(req({ ...valid, replace: "yes" }))).status).toBe(400);
   });
 
   it("records no closed event when no pass was open", async () => {
