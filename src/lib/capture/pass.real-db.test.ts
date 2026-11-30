@@ -32,7 +32,7 @@ vi.mock("@/lib/prisma", async () => {
 
 import type { PrismaClient } from "@prisma/client";
 import * as prismaModule from "@/lib/prisma";
-import { PASS_MAX_UPLOADS, closePass, createPass, findPass, returnSlot, takeSlot } from "./pass";
+import { PASS_MAX_UPLOADS, PASS_ROW_RETENTION_DAYS, closePass, createPass, findPass, returnSlot, takeSlot } from "./pass";
 
 const holder = (prismaModule as unknown as { __holder: { current: PrismaClient } }).__holder;
 const PG_URL = process.env.BV_TEST_POSTGRES_URL;
@@ -110,6 +110,27 @@ function suite(getClient: () => PrismaClient) {
     expect((await row(pass.id)).sessionId).toBeNull();
     expect(await findPass(pass.token, NOW)).toEqual({ ok: false, reason: "signed_out" });
     expect(await takeSlot(pass.id, NOW)).toBe(false);
+  });
+
+  it(`making a pass removes ended passes older than ${PASS_ROW_RETENTION_DAYS} days, of any item, and keeps the rest`, async () => {
+    const first = await open("item-1");
+    const DAY = 24 * 60 * MINUTE;
+    const old = (days: number) => new Date(NOW.getTime() - days * DAY);
+    const base = { createdById: first.userId, entityType: "gear", uploadCount: 0 };
+    await getClient().capturePass.createMany({
+      data: [
+        { ...base, id: "gone-expired", tokenHash: "h1", entityId: "item-9", createdAt: old(31), expiresAt: old(31) },
+        { ...base, id: "gone-closed", tokenHash: "h2", entityId: "item-8", createdAt: old(40), expiresAt: old(40), closedAt: old(40) },
+        { ...base, id: "kept-recent", tokenHash: "h3", entityId: "item-7", createdAt: old(29), expiresAt: old(29) },
+      ],
+    });
+    await createPass({ entityType: "gear", entityId: "item-2", createdById: first.userId, sessionId: first.sessionId, now: NOW });
+    const ids = (await getClient().capturePass.findMany({ select: { id: true } })).map((r) => r.id);
+    expect(ids).not.toContain("gone-expired");
+    expect(ids).not.toContain("gone-closed");
+    expect(ids).toContain("kept-recent");
+    expect(ids).toContain(first.id);
+    expect(ids).toHaveLength(3);
   });
 
   it("a disabled creator reads as closed", async () => {

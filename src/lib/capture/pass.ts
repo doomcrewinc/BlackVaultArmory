@@ -4,6 +4,13 @@ import type { PhotoEntityType } from "@/lib/photos/owner";
 
 export const PASS_TTL_MS = 15 * 60_000;
 export const PASS_MAX_UPLOADS = 50;
+/**
+ * How long an ended pass's row is kept, so its link can still say it has
+ * ended. Making a pass removes the older ones; after that the link reads as
+ * not valid.
+ */
+export const PASS_ROW_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60_000;
 
 export type PassEndReason = "expired" | "closed" | "signed_out" | "full";
 
@@ -17,7 +24,12 @@ export type OpenPass = {
   uploadCount: number;
 };
 
-/** Closes any open pass for the item, creates a new one. Returns the raw token once and the ids of the passes it closed. */
+/**
+ * Closes any open pass for the item, creates a new one, and removes the rows
+ * of passes, of any item, that expired more than PASS_ROW_RETENTION_DAYS ago
+ * (every pass has expired by then, closed or not). Returns the raw token once
+ * and the ids of the passes it closed.
+ */
 export async function createPass(opts: {
   entityType: PhotoEntityType;
   entityId: string;
@@ -30,6 +42,8 @@ export async function createPass(opts: {
   const expiresAt = new Date(now.getTime() + PASS_TTL_MS);
   // Interactive form: queries built outside a transaction would not run on its connection.
   const { pass, closedPassIds } = await prisma.$transaction(async (tx) => {
+    const cutoff = new Date(now.getTime() - PASS_ROW_RETENTION_DAYS * DAY_MS);
+    await tx.capturePass.deleteMany({ where: { expiresAt: { lt: cutoff } } });
     const where = { entityType: opts.entityType, entityId: opts.entityId, closedAt: null };
     const closed = await tx.capturePass.findMany({ where, select: { id: true } });
     await tx.capturePass.updateMany({ where, data: { closedAt: now } });

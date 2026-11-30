@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   updateMany: vi.fn(),
   create: vi.fn(),
+  deleteMany: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -84,7 +85,7 @@ describe("createPass", () => {
     mocks.findMany.mockResolvedValue([{ id: "old1" }, { id: "old2" }]);
     mocks.updateMany.mockResolvedValue({ count: 2 });
     mocks.create.mockResolvedValue({ id: "p9" });
-    const tx = { capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create } };
+    const tx = { capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create, deleteMany: mocks.deleteMany } };
     mocks.transaction.mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => await fn(tx));
 
     const out = await createPass({ entityType: "kit", entityId: "k1", createdById: "u1", sessionId: "s1", now: NOW });
