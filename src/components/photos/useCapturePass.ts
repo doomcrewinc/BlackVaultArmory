@@ -8,7 +8,7 @@ import { isLoopbackOrigin, passUrl, type PassNetwork } from "@/lib/capture/pass-
 export const POLL_INTERVAL_MS = 3000;
 
 export type PassDocument = { id: string; name: string; type: string; createdAt: string };
-export type PassStatus = "open" | "expired" | "closed" | "full";
+export type PassStatus = "open" | "expired" | "closed" | "signed_out" | "full";
 type PassState = { id: string; path: string; expiresAt: number };
 
 export type CapturePass = {

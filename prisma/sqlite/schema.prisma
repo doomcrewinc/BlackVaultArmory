@@ -720,8 +720,10 @@ model CapturePass {
   entityId    String
   createdById String
   createdBy   User      @relation("CapturePassIssuer", fields: [createdById], references: [id], onDelete: Cascade)
-  sessionId   String
-  session     Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  // Null once the session that opened it has ended (signed out): the pass is
+  // then ended, and kept so its link can say so.
+  sessionId   String?
+  session     Session?  @relation(fields: [sessionId], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   expiresAt   DateTime
   closedAt    DateTime?

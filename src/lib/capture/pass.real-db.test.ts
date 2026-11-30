@@ -5,7 +5,7 @@ import { mkdirSync, rmSync } from "node:fs";
 /**
  * Capture-pass slots and lifecycle against REAL databases: two uploads racing for the last
  * slot of a pass store exactly one, a second pass for an item closes the first, and removing
- * the creating session removes the pass.
+ * the creating session ends the pass.
  *
  * SQLite always runs: a throw-away database migrated with `prisma migrate deploy`, once with
  * the shipped `connection_limit=1` client and once with a pooled client where two connections
@@ -104,10 +104,12 @@ function suite(getClient: () => PrismaClient) {
     expect((await row(pass.id)).uploadCount).toBe(0);
   });
 
-  it("deleting the creating session deletes the pass", async () => {
+  it("signing out (deleting the creating session) ends the pass but keeps it, so its link reads as signed out", async () => {
     const pass = await open();
     await getClient().session.delete({ where: { id: pass.sessionId } });
-    expect(await findPass(pass.token, NOW)).toBeNull();
+    expect((await row(pass.id)).sessionId).toBeNull();
+    expect(await findPass(pass.token, NOW)).toEqual({ ok: false, reason: "signed_out" });
+    expect(await takeSlot(pass.id, NOW)).toBe(false);
   });
 
   it("a disabled creator reads as closed", async () => {

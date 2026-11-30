@@ -165,6 +165,18 @@ function suite(getBase: () => PrismaClient, getApp: () => PrismaClient) {
     expect(readdirSync(`${ctx.uploads}/documents`)).toHaveLength(1);
   });
 
+  it("after the computer signs out, the link answers 410 signed out, not 404 not valid", async () => {
+    const pass = await open();
+    await getBase().session.delete({ where: { id: pass.sessionId } });
+    const res = await handleCaptureUpload(uploadRequest(pass.token, { kind: "photo" }), pass.token);
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({
+      reason: "signed_out",
+      error: "This pass ended when its account signed out on the computer. Make a new one there.",
+    });
+    expect(await getBase().photo.count()).toBe(0);
+  });
+
   it("a rejected picture gives the slot back and leaves no row", async () => {
     const pass = await open();
     const form = new FormData();

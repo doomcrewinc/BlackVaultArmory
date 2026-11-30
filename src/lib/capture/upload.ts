@@ -25,6 +25,7 @@ type DocType = keyof typeof DOC_TYPES;
 const END_MESSAGES: Record<PassEndReason, string> = {
   expired: "This pass has expired. Make a new one on the computer.",
   closed: "This pass was closed. Make a new one on the computer.",
+  signed_out: "This pass ended when its account signed out on the computer. Make a new one there.",
   full: `This pass has reached its limit of ${PASS_MAX_UPLOADS} uploads. Make a new one on the computer.`,
 };
 
