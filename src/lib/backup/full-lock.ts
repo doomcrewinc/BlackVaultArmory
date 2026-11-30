@@ -22,7 +22,8 @@ import path from "node:path";
  *   pid that is alive again — as the new server, not as a backup. Nothing
  *   beats that lock's heart, so it goes stale after 5 minutes. A lock
  *   carrying THIS process's pid must also really be held by this process
- *   (`held`).
+ *   (`held`), or be the lock an attempt of this process is still finishing
+ *   (`attempting`): an attempt writes the file before it records it as held.
  * - Different hostname: a pid means nothing across containers (the app and a
  *   `docker compose run` CLI are both pid 1 in their own namespaces), so only
  *   the heartbeat decides: live unless the mtime is older than 5 minutes.
@@ -140,6 +141,8 @@ export interface FullBackupLockOptions {
     beforeStaleGuardClaim?: () => Promise<void>;
     /** Once this contender holds the reclaim guard, before it re-judges the lock. */
     afterGuardTaken?: () => Promise<void>;
+    /** Once this contender created and wrote the lock, before it returns it. */
+    afterLockCreated?: () => Promise<void>;
   };
 }
 
@@ -165,6 +168,12 @@ interface LockBody {
 
 /** Locks this process holds right now: lock path -> token. */
 const held = new Map<string, string>();
+/**
+ * Tokens of this process's attempts that are still running. A winner's lock
+ * file names this pid as soon as it is written, before `hold` records it in
+ * `held`; until then the token here is what marks it as live.
+ */
+const attempting = new Set<string>();
 
 const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | null)?.code;
 
@@ -211,7 +220,8 @@ async function judge(lockPath: string, hostname: string, staleMs: number): Promi
   let live: boolean;
   const heartbeatFresh = Date.now() - mtimeMs <= staleMs;
   if (body && body.hostname === hostname) {
-    const pidLive = body.pid === process.pid ? held.get(lockPath) === body.token : pidIsAlive(body.pid);
+    const pidLive =
+      body.pid === process.pid ? held.get(lockPath) === body.token || attempting.has(body.token) : pidIsAlive(body.pid);
     live = pidLive && heartbeatFresh;
   } else {
     live = heartbeatFresh;
@@ -415,45 +425,53 @@ export async function acquireFullBackupLock(dir: string, opts: FullBackupLockOpt
     };
   };
 
-  let last: LockBody | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (await createExclusive(lockPath, text)) return hold();
+  attempting.add(token);
+  try {
+    let last: LockBody | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (await createExclusive(lockPath, text)) {
+        await opts.hooks?.afterLockCreated?.();
+        return hold();
+      }
 
-    const verdict = await judge(lockPath, hostname, staleMs);
-    if (verdict.state === "gone") continue; // released between the two calls: try the create again
-    last = verdict.body;
-    if (verdict.state === "live") throw alreadyRunning(verdict.body);
+      const verdict = await judge(lockPath, hostname, staleMs);
+      if (verdict.state === "gone") continue; // released between the two calls: try the create again
+      last = verdict.body;
+      if (verdict.state === "live") throw alreadyRunning(verdict.body);
 
-    // Stale. Only the holder of the reclaim guard may replace it.
-    if (!(await createExclusive(guardPath, token))) {
-      const guardAge = await fsp.stat(guardPath).then((s) => Date.now() - s.mtimeMs, () => null);
-      // No guard any more (the other reclaimer just finished): look again.
-      if (guardAge === null) continue;
-      // Someone is reclaiming right now: they, or whoever they find, hold the lock.
-      if (guardAge <= staleMs) throw alreadyRunning(verdict.body);
-      // A reclaimer died holding the guard, long ago — as far as we saw.
-      await opts.hooks?.beforeStaleGuardClaim?.();
-      if (await claimStaleGuard(guardPath, token, staleMs)) continue;
-      throw alreadyRunning(verdict.body);
+      // Stale. Only the holder of the reclaim guard may replace it.
+      if (!(await createExclusive(guardPath, token))) {
+        const guardAge = await fsp.stat(guardPath).then((s) => Date.now() - s.mtimeMs, () => null);
+        // No guard any more (the other reclaimer just finished): look again.
+        if (guardAge === null) continue;
+        // Someone is reclaiming right now: they, or whoever they find, hold the lock.
+        if (guardAge <= staleMs) throw alreadyRunning(verdict.body);
+        // A reclaimer died holding the guard, long ago — as far as we saw.
+        await opts.hooks?.beforeStaleGuardClaim?.();
+        if (await claimStaleGuard(guardPath, token, staleMs)) continue;
+        throw alreadyRunning(verdict.body);
+      }
+      const tmpPath = `${lockPath}.${token}.tmp`;
+      try {
+        await opts.hooks?.afterGuardTaken?.();
+        // Judged again while holding the guard.
+        const again = await judge(lockPath, hostname, staleMs);
+        if (again.state === "live") throw alreadyRunning(again.body);
+        if (again.state === "gone") continue; // nothing to replace; a plain create decides
+        if (!(await createExclusive(tmpPath, text))) throw new Error(`full-backup lock: ${tmpPath} already exists`);
+        // Read the guard back just before replacing the lock. This and the rename below are two
+        // separate calls: a contender that displaces the guard in between is not noticed (module comment).
+        if (!(await guardIsOurs(guardPath, token))) throw alreadyRunning(again.body);
+        await fsp.rename(tmpPath, lockPath); // atomic: the stale lock becomes ours
+        return hold();
+      } finally {
+        await fsp.rm(tmpPath, { force: true }).catch(() => undefined);
+        if (await guardIsOurs(guardPath, token)) await fsp.rm(guardPath, { force: true }).catch(() => undefined);
+      }
     }
-    const tmpPath = `${lockPath}.${token}.tmp`;
-    try {
-      await opts.hooks?.afterGuardTaken?.();
-      // Judged again while holding the guard.
-      const again = await judge(lockPath, hostname, staleMs);
-      if (again.state === "live") throw alreadyRunning(again.body);
-      if (again.state === "gone") continue; // nothing to replace; a plain create decides
-      if (!(await createExclusive(tmpPath, text))) throw new Error(`full-backup lock: ${tmpPath} already exists`);
-      // Read the guard back just before replacing the lock. This and the rename below are two
-      // separate calls: a contender that displaces the guard in between is not noticed (module comment).
-      if (!(await guardIsOurs(guardPath, token))) throw alreadyRunning(again.body);
-      await fsp.rename(tmpPath, lockPath); // atomic: the stale lock becomes ours
-      return hold();
-    } finally {
-      await fsp.rm(tmpPath, { force: true }).catch(() => undefined);
-      if (await guardIsOurs(guardPath, token)) await fsp.rm(guardPath, { force: true }).catch(() => undefined);
-    }
+
+    throw alreadyRunning(last);
+  } finally {
+    attempting.delete(token);
   }
-
-  throw alreadyRunning(last);
 }
