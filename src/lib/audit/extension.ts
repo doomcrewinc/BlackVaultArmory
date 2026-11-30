@@ -123,6 +123,8 @@ function nestedWrites(model: string, data: unknown): Row {
 type Capture = {
   tx: Prisma.TransactionClient;
   actor: AuditActor;
+  /** The store's `origin`, added to every entry this write records. */
+  origin?: Readonly<Record<string, string>>;
   model: string;
   operation: string;
   args: Row;
@@ -136,7 +138,7 @@ async function record(c: Capture, action: "CREATE" | "UPDATE" | "DELETE", row: R
     entityType: c.model,
     entityId: row.id == null ? null : String(row.id),
     entityLabel: labelFor(c.model, row),
-    changes,
+    changes: c.origin ? { ...c.origin, ...(changes as Row) } : changes,
   });
 }
 
@@ -286,7 +288,15 @@ export function withAudit<C extends PrismaClient>(base: C): C {
             const tx = store.tx;
             const actor = store.actor ?? SYSTEM_ACTOR;
             return auditStorage.run({ ...store, inner: false }, async () =>
-              await capture({ tx, actor, model, operation, args: args as Row, query: query as (a: unknown) => Promise<unknown> }),
+              await capture({
+                tx,
+                actor,
+                origin: store.origin,
+                model,
+                operation,
+                args: args as Row,
+                query: query as (a: unknown) => Promise<unknown>,
+              }),
             );
           }
           if (store?.tx) {
@@ -326,7 +336,7 @@ export function withAudit<C extends PrismaClient>(base: C): C {
     // deadlocks on SQLite connection_limit=1 (audit-log spike). Not needed when suppressed.
     const actor = outer?.suppress ? outer.actor : (outer?.actor ?? (await resolveActor()));
     return rawTx(
-      (tx) => auditStorage.run({ tx, actor, suppress: outer?.suppress }, async () => await body(tx)),
+      (tx) => auditStorage.run({ tx, actor, suppress: outer?.suppress, origin: outer?.origin }, async () => await body(tx)),
       { ...TX_DEFAULTS, ...opts },
     );
   };

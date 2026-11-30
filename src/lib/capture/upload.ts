@@ -192,7 +192,8 @@ async function storeUpload(
   try {
     // `async () => await`: a Prisma promise is lazy, so returning it
     // un-awaited would run it after `run` left the store.
-    const id = await auditStorage.run({ actor }, async () => await writeUpload(pass, bytes, parsed));
+    const origin = { capturePassId: pass.id };
+    const id = await auditStorage.run({ actor, origin }, async () => await writeUpload(pass, bytes, parsed));
     return { id };
   } catch (e) {
     await giveSlotBack(pass.id);
