@@ -211,7 +211,7 @@ function NewAccessoryForm() {
               <div>
                 <label className={LABEL_CLASS}>
                   Caliber
-                  <HelpTip text="Calibers this accessory works with. Used to filter compatible accessories when building a loadout." />
+                  <HelpTip text="Calibers this item works with. Used to filter compatible parts when building a loadout." />
                 </label>
                 <div className="relative">
                   <input
@@ -332,7 +332,7 @@ function NewAccessoryForm() {
             <div>
               <label htmlFor="initialRoundCount" className={LABEL_CLASS}>
                 Existing Round Count
-                <HelpTip text="If this accessory has already been used, enter the approximate round count. This will be set as the starting round count." />
+                <HelpTip text="If this item has already been used, enter the approximate round count. This will be set as the starting round count." />
               </label>
               <input
                 id="initialRoundCount"

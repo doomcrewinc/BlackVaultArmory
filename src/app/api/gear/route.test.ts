@@ -46,9 +46,9 @@ describe("GET /api/gear", () => {
 
   it("filters by the cases section's categories", async () => {
     await GET(request("http://localhost/api/gear?section=cases") as never);
-    // Phase 5 gave cases a plain explicit list and moved the gear catch-all
-    // to other-prep, so this is a bare `in` fragment again rather than the
-    // `{ OR: [...] }` it carried while it doubled as the catch-all's home.
+    // Cases has a plain explicit list and the gear catch-all lives on
+    // other-prep, so this is a bare `in` fragment rather than an
+    // `{ OR: [...] }`.
     expect(mocks.findMany.mock.calls[0][0].where).toEqual({
       category: { in: ["CASE"] },
     });

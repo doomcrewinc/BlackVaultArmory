@@ -127,7 +127,7 @@ describe.each(Object.keys(FORMS))("%s add form", (name) => {
     await submit();
     expect(push).toHaveBeenCalledWith(form.itemPage);
     expect(
-      screen.queryByRole("link", { name: /^Back to (?!Accessories|Gear)/ }),
+      screen.queryByRole("link", { name: /^Back to (?!Parts & Attachments|Gear)/ }),
     ).toBeNull();
   });
 });

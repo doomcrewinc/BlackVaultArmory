@@ -5,7 +5,7 @@ import type { ItemAllocation } from "@/lib/kits/itemAllocation";
 
 /**
  * "14 of 12 assigned across kits", on the ITEM's detail page — the half of the
- * spec's allocation rule phase 6 shipped only for kits.
+ * spec's allocation rule that kit detail shows from the kit side.
  *
  * NEITHER a server nor a client component on purpose: no hooks, no Prisma, no
  * clock, and its whole input is one plain object. The gear, supply and firearm

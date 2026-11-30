@@ -2,10 +2,10 @@
  * itemAllocation.ts — the ITEM half of the spec's allocation rule.
  *
  * The spec says over-allocation is "flagged, never blocked: the item AND every
- * kit holding it show '14 of 12 assigned'". Phase 6 shipped the kit half only
- * (`getKitDetail` → `KitContents`), so a user looking at 12 magazines could not
- * see that 14 were packed, nor which bags they were in. This is the other half,
- * and it is the same maths: the sums come from `allocationByItem` and the
+ * kit holding it show '14 of 12 assigned'". The kit half is
+ * `getKitDetail` → `KitContents`; without the item half, a user looking at 12
+ * magazines could not see that 14 were packed, nor which bags they were in.
+ * This is the item half, and it is the same maths: the sums come from `allocationByItem` and the
  * verdict from `isOverAllocated`, never re-derived here. Two implementations of
  * "how many are assigned" disagreeing is the bug class this epic paid for most.
  *

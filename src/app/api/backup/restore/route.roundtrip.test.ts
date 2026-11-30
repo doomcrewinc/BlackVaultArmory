@@ -178,8 +178,8 @@ describe("backup -> restore round trip for gear", () => {
   it("restores a pre-phase-2 backup file, which has no gear key at all", async () => {
     const { data: backup } = await backupNow();
 
-    // A file taken before this phase has no `gear` key, and its document rows
-    // have no gearId column either.
+    // A file taken before gear existed has no `gear` key, and its document
+    // rows have no gearId column either.
     const v1_0 = {
       meta: { version: "1.0" },
       ...backup,

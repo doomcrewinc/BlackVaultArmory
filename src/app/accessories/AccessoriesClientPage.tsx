@@ -138,7 +138,7 @@ interface Props {
 
 export function AccessoriesClientPage({
   accessories,
-  heading = "ACCESSORIES",
+  heading = "PARTS & ATTACHMENTS",
   subheading,
   wording = DEFAULT_LIST_WORDING.accessory,
   embedded = false,

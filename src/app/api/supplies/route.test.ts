@@ -64,10 +64,9 @@ describe("GET /api/supplies", () => {
     await GET(
       request("http://localhost/api/supplies?section=food-water") as never,
     );
-    // Phase 5 gave food-water its own explicit category list and moved the
-    // supply catch-all to other-prep, so this is a bare `in` fragment again
-    // rather than the `{ OR: [...] }` it carried while it doubled as the
-    // catch-all's home.
+    // food-water has its own explicit category list and the supply
+    // catch-all lives on other-prep, so this is a bare `in` fragment rather
+    // than an `{ OR: [...] }`.
     expect(mocks.findMany.mock.calls[0][0].where).toEqual({
       category: { in: ["FOOD", "WATER", "FILTER"] },
     });
@@ -79,9 +78,7 @@ describe("GET /api/supplies", () => {
     );
     // other-prep carries two supply matchers (an explicit `in` for
     // SANITATION/CBRN_FILTER/OTHER plus a catch-all `notIn` for everything
-    // else) — the same shape food-water used to carry before phase 5 gave
-    // the catch-all its own home — so supplyWhereForSection wraps them in
-    // `{ OR: [...] }`.
+    // else), so supplyWhereForSection wraps them in `{ OR: [...] }`.
     expect(mocks.findMany.mock.calls[0][0].where).toEqual({
       OR: [
         { category: { in: ["SANITATION", "CBRN_FILTER", "OTHER"] } },

@@ -67,9 +67,9 @@ describe("loadSectionItems", () => {
     //
     // A bare `toBeTruthy()` would pass for `where: {}`, which IS an
     // unfiltered query — the very thing being guarded against — so the key
-    // count is asserted too. Phase 6 then registered a section the spec
-    // defines as `kit, all`, for which an unfiltered query is the honest
-    // intent, and one assertion cannot be true of both.
+    // count is asserted too. The `kit, all` section the spec defines is
+    // the exception: an unfiltered query is its honest intent, and one
+    // assertion cannot be true of both.
     //
     // Resolved by exempting the kinds on UNFILTERED_SECTION_SOURCES — a
     // registry constant, not a delegate named in this file — and NOT by

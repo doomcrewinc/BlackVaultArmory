@@ -290,7 +290,7 @@ export async function loadSectionItems(
     // `default` on purpose — a source kind added to the registry widens this
     // back to that kind and TS2322 fires on this line, at compile time,
     // instead of the new source silently rendering one fewer list than the
-    // section declares. Phase 6's `kit` source relies on this firing.
+    // section declares.
     const unhandled: never = kind;
     throw new Error(`Unhandled section source: ${String(unhandled)}`);
   }

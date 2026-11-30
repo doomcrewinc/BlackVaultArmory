@@ -445,8 +445,7 @@ describe("gear-backed sections", () => {
   });
 
   it("combines other-prep's two gear matchers into a literal OR, not flattened or reordered", () => {
-    // Phase 4's version of this test named `cases`, which carried the gear
-    // catch-all back then. The catch-all rides on other-prep now.
+    // The gear catch-all rides on other-prep, not on `cases`.
     const otherPrep = sectionBySlug("other-prep")!;
     expect(gearWhereForSection(otherPrep)).toEqual({
       OR: [
@@ -538,8 +537,7 @@ describe("supply-backed sections", () => {
 
   // "groups the supply categories the way the spec says" moved to the
   // "preparedness sections" describe below, where it covers every supply
-  // category rather than repeating the food-water-only slice phase 4 left
-  // behind.
+  // category rather than only the food-water slice.
 
   it("keeps supply sections free of gear/accessory/firearm rows and vice versa", () => {
     const cleaning = sectionBySlug("cleaning")!;
@@ -564,8 +562,7 @@ describe("supply-backed sections", () => {
   });
 
   it("combines other-prep's two supply matchers into a literal OR, not flattened or reordered", () => {
-    // Phase 4's version of this test named `food-water`, which carried the
-    // supply catch-all back then. The catch-all rides on other-prep now.
+    // The supply catch-all rides on other-prep, not on `food-water`.
     const otherPrep = sectionBySlug("other-prep")!;
     expect(supplyWhereForSection(otherPrep)).toEqual({
       OR: [
@@ -660,9 +657,8 @@ describe("preparedness sections", () => {
   });
 
   it("sends an unrecognised gear category to other-prep, not to cases", () => {
-    // Phase 4 parked the gear catch-all on `cases` because prep had no home
-    // for it. It has one now, and a bugout-bag category must not surface
-    // under Gear > Cases.
+    // The gear catch-all lives on other-prep, and a bugout-bag category must
+    // not surface under Gear > Cases.
     expect(gearSectionForItem({ category: "EXOSUIT" })?.slug).toBe(
       "other-prep",
     );
@@ -802,8 +798,7 @@ describe("section renderability", () => {
     // render an empty page forever while every matching test stayed green.
     // Keyed by SectionSource with no index signature, so a source kind added
     // to the union is TS7053 on `builders[kind]` below rather than a kind
-    // this test walks past. That fired for `kit` in phase 6 and is the third
-    // guard that caught the new source.
+    // this test walks past.
     const builders: Record<
       SectionSource,
       (section: CategorySection) => object | null
@@ -893,12 +888,12 @@ describe("the kits section", () => {
     expect(kits.group).toBe("prep");
     expect(sectionSources(kits)).toEqual(["kit"]);
     // Both halves: a where clause for the loader AND a renderer in the prep
-    // group's view. Phase 6 found this gate's exhaustiveness switch was
-    // unchecked — `Array.prototype.every` takes `(value) => unknown`, so the
-    // missing `: boolean` annotation let a new source kind fall out of the
+    // group's view. The gate's exhaustiveness switch depends on its
+    // `: boolean` annotation: `Array.prototype.every` takes
+    // `(value) => unknown`, so without it a new source kind falls out of the
     // switch as `undefined`, which is falsy, so a correctly registered
-    // section would have 404'd through both [slug] pages. The annotation is
-    // in place; this asserts the outcome it protects.
+    // section would 404 through both [slug] pages. This asserts the outcome
+    // the annotation protects.
     expect(sectionIsRenderable(kits)).toBe(true);
   });
 

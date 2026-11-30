@@ -140,8 +140,8 @@ export interface FullArmoryGearRow {
   expiryStatus: string;
   /**
    * The armor rating and the plate cut, EACH IN ITS OWN FIELD and neither
-   * folded into `category`. Phase 3 folded a firearm's platform into its NFA
-   * class and printed "Class: PISTOL" for an SBR; a plate's category is
+   * folded into `category`. Folding a firearm's platform into its NFA
+   * class prints "Class: PISTOL" for an SBR; a plate's category is
    * "Armor" and its rating is "NIJ III+", and a claims sheet needs both.
    *
    * Empty string on a row that has no rating — which is every non-armor row,
@@ -201,8 +201,8 @@ export interface FullArmorySupplyRow {
 /**
  * One kit, as its own row of the export's Kits section.
  *
- * SIX SEPARATE VALUES, none folded into another. Phase 3 shipped an export
- * that folded a firearm's platform into its NFA class and printed
+ * SIX SEPARATE VALUES, none folded into another. An export that folded a
+ * firearm's platform into its NFA class would print
  * "Class: PISTOL" for an SBR; "Bugout Bag — 12 items (2 missing), expires
  * 2026-11-01" is the same mistake in a nicer font. A claims reader sorting by
  * location, or counting what is short, needs each of these to be its own

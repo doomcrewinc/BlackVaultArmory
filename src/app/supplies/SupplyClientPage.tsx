@@ -23,8 +23,8 @@ interface Props {
    * an optional prop defaulting to `true` is fail-open, so a new surface that
    * renders supply badges and forgets to pass it would lose the notice
    * silently — the exact failure this notice exists to prevent, and one tsc
-   * cannot catch through a default. Phase 5 adds five more Preparedness
-   * sections, i.e. five more chances to omit it.
+   * cannot catch through a default. Each Preparedness section is another
+   * chance to omit it.
    */
   timezoneConfigured: boolean;
   heading?: string;
@@ -57,15 +57,15 @@ function categoryLabel(category: string): string {
 }
 
 /**
- * Why every supply list names its category: Food & Water is the catch-all for
- * the six categories phase 5 has not built sections for yet, so a BATTERY
- * supply legitimately lands there. Without this badge a user saw batteries
- * filed under "Food & Water" with nothing on the page saying they were
- * batteries — the placement was not "visibly odd", it was invisible.
+ * Why every supply list names its category: a section can hold more than one
+ * supply category (Other Prep's catch-all takes every category no other
+ * section claims), so a supply may sit under a section whose name does not
+ * say what it is. Without this badge nothing on the page says a row is a
+ * battery — the placement is not "visibly odd", it is invisible.
  *
  * `shrink-0`, and a SIBLING of the truncating name element rather than a
- * descendant: `truncate` plus `flex` on one element hides its siblings, and a
- * badge vanishing for a long name shipped in phase 1.
+ * descendant: `truncate` plus `flex` on one element hides its siblings, so a
+ * badge nested in the name vanishes for a long name.
  */
 function CategoryBadge({ category }: { category: string }) {
   return (
@@ -81,8 +81,8 @@ function quantityLabel(item: SupplySectionItem): string {
 
 /**
  * Badges are `shrink-0` SIBLINGS of the `truncate min-w-0` name span, never
- * inside it — `truncate` plus `flex` on one element hides its siblings, and a
- * badge vanishing for a long name shipped in phase 1.
+ * inside it — `truncate` plus `flex` on one element hides its siblings, so a
+ * badge nested in the name vanishes for a long name.
  */
 function StatusBadges({ item }: { item: SupplySectionItem }) {
   return (
