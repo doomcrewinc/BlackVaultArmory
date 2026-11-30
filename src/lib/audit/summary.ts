@@ -313,6 +313,15 @@ export function summarize(event: AuditEventDto): string {
       return "Uploaded files encrypted";
     }
 
+    case "UNUSED_PHOTO_FILES_REMOVED": {
+      // `changes: { removed, bytes, failed }` (POST /api/admin/photo-files/unused).
+      const c = isRecord(event.changes) ? event.changes : {};
+      const removed = typeof c.removed === "number" ? c.removed : 0;
+      const failed = typeof c.failed === "number" && c.failed > 0 ? c.failed : 0;
+      const head = `Removed ${removed} unused photo ${removed === 1 ? "file" : "files"}`;
+      return failed ? `${head}; ${failed} could not be removed` : head;
+    }
+
     default:
       // A future action added to actions.ts without a branch here — never
       // throw; still say who did what to which item.

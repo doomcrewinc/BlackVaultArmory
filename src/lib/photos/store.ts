@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Photo, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -7,7 +7,7 @@ import { describeError } from "./errors";
 import { resolveInside } from "@/lib/files/inside-root";
 import { uploadsRoot, writeEncryptedFile } from "@/lib/files/storage";
 import { processPicture } from "@/lib/images/process";
-import { OWNER_COLUMN, OWNER_DELEGATE, type PhotoEntityType } from "./owner";
+import { OWNER_COLUMN, OWNER_DELEGATE, PHOTO_ENTITY_TYPES, type PhotoEntityType } from "./owner";
 
 const LABEL_MAX = 80;
 
@@ -159,4 +159,123 @@ export function photoFilesFor(
   where: Prisma.PhotoWhereInput,
 ): Promise<Array<{ id: string; fileName: string }>> {
   return prisma.photo.findMany({ where, select: { id: true, fileName: true } });
+}
+
+/**
+ * A file younger than this is never counted as unused or removed: `addPhoto`
+ * writes both files before its row commits, so an upload in progress has
+ * files that no row points to yet.
+ */
+export const UNUSED_PHOTO_MIN_AGE_MS = 60 * 60 * 1000;
+
+/** The only names `addPhoto` gives an original. Anything else in the folder is not counted or touched. */
+const ORIGINAL_NAME = /^([0-9a-f]{32})\.(jpg|png|webp)$/;
+/** The only names `addPhoto` gives a preview, in `thumbs/`. */
+const PREVIEW_NAME = /^([0-9a-f]{32})\.webp$/;
+
+type FoundFile = { absPath: string; id: string; name: string; size: number; mtimeMs: number };
+
+type MainPictureDelegate = {
+  findMany(args: {
+    where: { imageUrl: { startsWith: string } };
+    select: { imageUrl: true };
+  }): Promise<Array<{ imageUrl: string | null }>>;
+};
+
+async function readdirOrEmpty(dir: string) {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+}
+
+/** The regular files in `dir` whose name matches `pattern`. Links, folders and other names are skipped. */
+async function listPhotoFiles(dir: string, pattern: RegExp): Promise<FoundFile[]> {
+  const found: FoundFile[] = [];
+  for (const entry of await readdirOrEmpty(dir)) {
+    if (!entry.isFile()) continue;
+    const match = pattern.exec(entry.name);
+    if (!match) continue;
+    const absPath = resolveInside(dir, entry.name);
+    try {
+      const stat = await lstat(absPath);
+      if (!stat.isFile()) continue;
+      found.push({ absPath, id: match[1], name: entry.name, size: stat.size, mtimeMs: stat.mtimeMs });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw e;
+    }
+  }
+  return found;
+}
+
+/**
+ * The photo files no `Photo` row points to, older than UNUSED_PHOTO_MIN_AGE_MS.
+ *
+ * The folders are listed before the rows are read, so a row committed after
+ * the listing is still seen. Every row counts, whatever its owner (a row with
+ * no owner too). An original is unused when no row has its file name, no row
+ * has its id and no item's main picture (`imageUrl`) is its URL; a preview
+ * when no row has its id and no row's file name starts with that id. A
+ * failing query rejects: an error is never read as "no rows".
+ */
+async function scanUnusedPhotoFiles(now: number): Promise<FoundFile[]> {
+  const dir = photosDir();
+  const originals = await listPhotoFiles(dir, ORIGINAL_NAME);
+  const previews = await listPhotoFiles(path.join(dir, "thumbs"), PREVIEW_NAME);
+
+  const rows = await prisma.photo.findMany({ select: { id: true, fileName: true } });
+  const ids = new Set(rows.map((r) => r.id));
+  const fileNames = new Set(rows.map((r) => r.fileName));
+  const fileNameIds = new Set(rows.map((r) => r.fileName.split(".")[0]));
+  const mainPictures = new Set<string>();
+  for (const type of PHOTO_ENTITY_TYPES) {
+    const items = await (prisma as unknown as Record<string, MainPictureDelegate>)[OWNER_DELEGATE[type]].findMany({
+      where: { imageUrl: { startsWith: photoUrl("") } },
+      select: { imageUrl: true },
+    });
+    for (const item of items) if (item.imageUrl) mainPictures.add(item.imageUrl);
+  }
+
+  const oldEnough = (f: FoundFile) => now - f.mtimeMs >= UNUSED_PHOTO_MIN_AGE_MS;
+  return [
+    ...originals.filter((f) => oldEnough(f) && !fileNames.has(f.name) && !ids.has(f.id) && !mainPictures.has(photoUrl(f.name))),
+    ...previews.filter((f) => oldEnough(f) && !ids.has(f.id) && !fileNameIds.has(f.id)),
+  ];
+}
+
+export type UnusedPhotoFiles = { count: number; bytes: number };
+
+/** How many photo files (originals and previews) no row points to, and their size on disk. */
+export async function checkUnusedPhotoFiles(now: number = Date.now()): Promise<UnusedPhotoFiles> {
+  const files = await scanUnusedPhotoFiles(now);
+  return { count: files.length, bytes: files.reduce((sum, f) => sum + f.size, 0) };
+}
+
+export type RemovedPhotoFiles = { removed: number; bytes: number; failed: number };
+
+/**
+ * Finds the unused photo files again, by the rules of `checkUnusedPhotoFiles`,
+ * and deletes them. A file already gone is not counted; a file that cannot be
+ * deleted is counted in `failed` and logged by name.
+ */
+export async function removeUnusedPhotoFiles(now: number = Date.now()): Promise<RemovedPhotoFiles> {
+  const files = await scanUnusedPhotoFiles(now);
+  let removed = 0;
+  let bytes = 0;
+  let failed = 0;
+  for (const f of files) {
+    try {
+      await unlink(f.absPath);
+      removed += 1;
+      bytes += f.size;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      failed += 1;
+      console.warn(`Could not remove the unused photo file ${f.name}:`, describeError(e));
+    }
+  }
+  return { removed, bytes, failed };
 }
