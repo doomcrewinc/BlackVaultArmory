@@ -211,13 +211,15 @@ fi
 # share that is not mounted. Starting the app would create a new, empty
 # database in its place, and pointing .env at another folder would last
 # beyond the next mount: stop here, before the pull, with .env as it is.
-if [ -n "$ACTIVE_DATA_DIR" ] && [ ! -d "$ACTIVE_DATA_DIR" ]; then
-  echo "ERROR: the data folder that DATA_DIR in .env names does not exist:"
-  echo "         $ACTIVE_DATA_DIR"
-  echo "       If it is on a disk or a network share, is that mounted? Mount it and"
-  echo "       run ./update.sh again. If the data has moved, set DATA_DIR in .env to"
-  echo "       the folder that holds it. .env was not changed."
-  echo "       Nothing was rebuilt or restarted."
+if [[ -n "$ACTIVE_DATA_DIR" && ! -d "$ACTIVE_DATA_DIR" ]]; then
+  {
+    echo "ERROR: the data folder that DATA_DIR in .env names does not exist:"
+    echo "         $ACTIVE_DATA_DIR"
+    echo "       If it is on a disk or a network share, is that mounted? Mount it and"
+    echo "       run ./update.sh again. If the data has moved, set DATA_DIR in .env to"
+    echo "       the folder that holds it. .env was not changed."
+    echo "       Nothing was rebuilt or restarted."
+  } >&2
   exit 1
 fi
 if [ -n "$ACTIVE_DATA_DIR" ] && [ "$DB_PROVIDER" != "sqlite" ]; then
@@ -251,11 +253,11 @@ elif [ -n "$ACTIVE_DATA_DIR" ]; then
       # over after the pull (BLACKVAULT_UPDATE_REEXEC) does not ask again:
       # the first run already asked, or could not.
       REPOINT="n"
-      if [ -t 0 ] && [ -z "${BLACKVAULT_UPDATE_REEXEC:-}" ]; then
+      if [[ -t 0 && -z "${BLACKVAULT_UPDATE_REEXEC:-}" ]]; then
         echo "   If DATA_DIR names a disk or a share that is not fully mounted, answer n."
         REPOINT=$(prompt_yes_no "   Point DATA_DIR in .env at $LEGACY_DATA_DIR?" n)
       fi
-      if [ "$REPOINT" = "y" ]; then
+      if [[ "$REPOINT" = "y" ]]; then
         echo "   Repointing DATA_DIR in .env:"
         echo "     $ACTIVE_DATA_DIR  →  $LEGACY_DATA_DIR"
         sed -i.bak "s|^DATA_DIR=.*|DATA_DIR=$LEGACY_DATA_DIR|" .env

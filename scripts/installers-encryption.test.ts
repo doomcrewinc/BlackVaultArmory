@@ -156,8 +156,9 @@ async function runAndInterrupt(dir: string, script: string, input: string, signa
   return { code, out, sawOverride };
 }
 
-function run(dir: string, script: string, input: string, env: Record<string, string> = {}) {
-  const r = spawnSync("bash", [script], {
+/** Runs `command args` in `dir` with the test's PATH, home and git identity. */
+function spawnScript(dir: string, command: string, args: string[], input: string, env: Record<string, string>) {
+  const r = spawnSync(command, args, {
     cwd: dir,
     input,
     encoding: "utf8",
@@ -171,10 +172,15 @@ function run(dir: string, script: string, input: string, env: Record<string, str
     timeout: 60_000,
   });
   return {
+    error: r.error,
     code: r.status,
     out: `${r.stdout}${r.stderr}`,
     calls: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8") : "",
   };
+}
+
+function run(dir: string, script: string, input: string, env: Record<string, string> = {}) {
+  return spawnScript(dir, "bash", [script], input, env);
 }
 
 /**
@@ -208,25 +214,9 @@ const PYTHON = spawnSync("python3", ["-c", "import sys; print(sys.executable)"],
 
 function runTty(dir: string, script: string, input: string, env: Record<string, string> = {}) {
   if (!PYTHON) throw new Error("python3 is needed to run a script at a terminal");
-  const r = spawnSync(PYTHON, ["-c", PTY_RUNNER, "bash", script], {
-    cwd: dir,
-    input,
-    encoding: "utf8",
-    env: {
-      PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`,
-      HOME: tmp,
-      GIT_CONFIG_GLOBAL: path.join(tmp, "gitconfig"),
-      GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
-      ...env,
-    } as unknown as NodeJS.ProcessEnv,
-    timeout: 60_000,
-  });
+  const r = spawnScript(dir, PYTHON, ["-c", PTY_RUNNER, "bash", script], input, env);
   if (r.error) throw r.error;
-  return {
-    code: r.status,
-    out: `${r.stdout}${r.stderr}`.replace(/\r\n/g, "\n"),
-    calls: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8") : "",
-  };
+  return { ...r, out: r.out.replace(/\r\n/g, "\n") };
 }
 
 /** A configured SQLite install with a database file, as install.sh leaves it. */
