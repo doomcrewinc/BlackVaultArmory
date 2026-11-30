@@ -35,6 +35,7 @@ import { withAudit } from "@/lib/audit/extension";
 import { withEncryption } from "@/lib/encryption/extension";
 import { PASS_MAX_UPLOADS, createPass } from "./pass";
 import { handleCaptureUpload } from "./upload";
+import { passArrivals } from "./arrivals";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -163,6 +164,24 @@ function suite(getBase: () => PrismaClient, getApp: () => PrismaClient) {
     expect(event).toMatchObject({ entityId: doc.id, actorId: pass.userId });
     expect(JSON.parse(event.changes ?? "{}")).toMatchObject({ capturePassId: pass.id });
     expect(readdirSync(`${ctx.uploads}/documents`)).toHaveLength(1);
+  });
+
+  it("the pass's arrivals are what came through it: not paperwork or photos added on the computer, nor another pass's", async () => {
+    const pass = await open();
+    const photoRes = await handleCaptureUpload(uploadRequest(pass.token, { kind: "photo" }), pass.token);
+    const paperRes = await handleCaptureUpload(uploadRequest(pass.token, { kind: "paperwork", docType: "RECEIPT" }), pass.token);
+    const fromPass = { photo: (await photoRes.json()).id, doc: (await paperRes.json()).id };
+
+    // Added on the computer while the pass is open.
+    await getBase().document.create({ data: { name: "Manual", type: "OTHER", fileUrl: "/api/files/documents/x.pdf", gearId: pass.gearId } });
+    await getBase().photo.create({ data: { fileName: "c".repeat(32) + ".jpg", mimeType: "image/jpeg", fileSize: 1, width: 1, height: 1, gearId: pass.gearId } });
+    // Through another pass for the same item.
+    const other = await createPass({ entityType: "gear", entityId: pass.gearId, createdById: pass.userId, sessionId: pass.sessionId });
+    await handleCaptureUpload(uploadRequest(other.token, { kind: "paperwork", docType: "OTHER" }), other.token);
+
+    const arrived = await passArrivals({ id: pass.id, entityType: "gear", entityId: pass.gearId });
+    expect(arrived.photos.map((p) => p.id)).toEqual([fromPass.photo]);
+    expect(arrived.documents.map((d) => d.id)).toEqual([fromPass.doc]);
   });
 
   it("after the computer signs out, the link answers 410 signed out, not 404 not valid", async () => {

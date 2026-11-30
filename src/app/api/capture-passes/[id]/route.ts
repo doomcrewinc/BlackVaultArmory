@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { describeError } from "@/lib/photos/errors";
-import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
 import { getCurrentUser } from "@/lib/server/auth";
 import { recordEventBestEffort } from "@/lib/audit/events";
 import { PASS_MAX_UPLOADS, closePass, endReason } from "@/lib/capture/pass";
-import { OWNER_MODEL, findOwnerName, ownerWhere, type PhotoEntityType } from "@/lib/photos/owner";
-import { itemDelegate, toPhotoDto } from "@/lib/photos/store";
+import { passArrivals } from "@/lib/capture/arrivals";
+import { OWNER_MODEL, findOwnerName, type PhotoEntityType } from "@/lib/photos/owner";
+import { toPhotoDto } from "@/lib/photos/store";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -24,20 +24,7 @@ export async function GET(_request: NextRequest, { params }: Ctx) {
     const pass = await prisma.capturePass.findUnique({ where: { id } });
     if (!pass || pass.createdById !== user.id) return bad("Capture pass not found", 404);
 
-    const type = pass.entityType as PhotoEntityType;
-    const owner = ownerWhere(type, pass.entityId);
-    const [photos, documents, item] = await Promise.all([
-      prisma.photo.findMany({
-        where: { ...owner, viaPass: true, createdAt: { gte: pass.createdAt } },
-        orderBy: { createdAt: "asc" },
-      }),
-      prisma.document.findMany({
-        where: { ...owner, ...LIVE_DOCUMENT, createdAt: { gte: pass.createdAt } },
-        orderBy: { createdAt: "asc" },
-        select: { id: true, name: true, type: true, createdAt: true },
-      }),
-      itemDelegate(prisma, type).findUnique({ where: { id: pass.entityId }, select: { imageUrl: true } }),
-    ]);
+    const { photos, documents, mainImageUrl } = await passArrivals(pass);
 
     return NextResponse.json(
       {
@@ -45,7 +32,7 @@ export async function GET(_request: NextRequest, { params }: Ctx) {
         expiresAt: pass.expiresAt.toISOString(),
         uploadCount: pass.uploadCount,
         remaining: Math.max(PASS_MAX_UPLOADS - pass.uploadCount, 0),
-        photos: photos.map((p) => toPhotoDto(p, item?.imageUrl ?? null)),
+        photos: photos.map((p) => toPhotoDto(p, mainImageUrl)),
         documents: documents.map((d) => ({ id: d.id, name: d.name, type: d.type, createdAt: d.createdAt.toISOString() })),
       },
       { headers: { "Cache-Control": "no-store" } },

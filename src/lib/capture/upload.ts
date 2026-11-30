@@ -125,6 +125,7 @@ async function storePaperwork(pass: OpenPass, bytes: Buffer, parsed: Extract<Par
     type: parsed.docType,
     notes: "Added from a phone capture pass",
     owners: { [OWNER_COLUMN[pass.entityType]]: pass.entityId },
+    capturePassId: pass.id,
   });
   return doc.id;
 }
@@ -147,6 +148,7 @@ async function writeUpload(pass: OpenPass, bytes: Buffer, parsed: Parsed): Promi
     label: parsed.label,
     createdById: pass.createdById,
     viaPass: true,
+    capturePassId: pass.id,
   });
   return photo.id;
 }

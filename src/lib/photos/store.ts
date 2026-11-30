@@ -100,6 +100,8 @@ export async function addPhoto(input: {
   label: string | null;
   createdById: string | null;
   viaPass: boolean;
+  /** The capture pass it arrived through, when it came from a phone. */
+  capturePassId?: string | null;
 }): Promise<Photo> {
   const processed = await processPicture(input.bytes, { preview: true });
   const id = randomUUID().replace(/-/g, "");
@@ -123,6 +125,7 @@ export async function addPhoto(input: {
           label: input.label,
           createdById: input.createdById,
           viaPass: input.viaPass,
+          capturePassId: input.capturePassId ?? null,
           [OWNER_COLUMN[input.type]]: input.entityId,
         },
       });

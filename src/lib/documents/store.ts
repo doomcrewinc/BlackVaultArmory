@@ -22,6 +22,8 @@ export type StoreDocumentInput = {
   type: string;
   notes: string | null;
   owners: DocumentOwners;
+  /** The capture pass it arrived through, when it came from a phone. */
+  capturePassId?: string | null;
 };
 
 const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set(["jpg", "png", "webp", "pdf"]);
@@ -54,6 +56,7 @@ export async function storeDocument(input: StoreDocumentInput) {
     ammoStockId: input.owners.ammoStockId || null,
     supplyId: input.owners.supplyId || null,
     kitId: input.owners.kitId || null,
+    capturePassId: input.capturePassId ?? null,
   };
 
   try {
