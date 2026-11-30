@@ -36,6 +36,9 @@ function stubFetch(
       const { allowDirectAccess } = JSON.parse(String(init.body));
       return { ok: true, json: async () => ({ allowed: allowDirectAccess, source: "setting" }) } as Response;
     }
+    if (url === "/api/admin/documents/deleted" && !init?.method) {
+      return { ok: true, json: async () => ({ documents: [] }) } as Response;
+    }
     throw new Error(`unexpected fetch: ${init?.method ?? "GET"} ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -197,6 +200,21 @@ describe("SettingsView — admin-only sections", () => {
     expect(document.getElementById("manualLanHost")).not.toBeDisabled();
     expect(screen.getByRole("button", { name: /save settings/i })).toBeTruthy();
     expect(screen.queryByText("Admins only")).toBeNull();
+  });
+
+  it("Recently deleted documents: marked Admins only for a plain user, without loading the list", async () => {
+    const fetchMock = stubFetch({ allowed: true, source: "setting" });
+    await renderLoaded(false);
+    const card = screen.getByText("Recently deleted documents").closest("section") as HTMLElement;
+    expect(card).toHaveTextContent("Admins only");
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/admin/documents/deleted")).toBe(false);
+  });
+
+  it("Recently deleted documents: an admin gets the list", async () => {
+    const fetchMock = stubFetch({ allowed: true, source: "setting" });
+    await renderLoaded(true);
+    await waitFor(() => expect(screen.getByText("No deleted documents.")).toBeTruthy());
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/admin/documents/deleted")).toBe(true);
   });
 });
 

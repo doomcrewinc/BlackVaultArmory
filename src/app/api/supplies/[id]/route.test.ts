@@ -7,15 +7,22 @@ const mocks = {
   revalidateDashboardData: vi.fn(),
 };
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
     supply: {
       findUnique: (args: unknown) => mocks.findUnique(args),
       update: (args: unknown) => mocks.update(args),
       delete: (args: unknown) => mocks.delete(args),
     },
-  },
-}));
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => await fn(prisma),
+  };
+  return { prisma };
+});
+
+// Marking the item's documents deleted is covered by
+// src/lib/documents/item-delete.real-db.test.ts.
+const markItemDocumentsDeleted = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("@/lib/documents/soft-delete", () => ({ markItemDocumentsDeleted }));
 
 vi.mock("@/lib/dashboard/revalidate-dashboard", () => ({
   revalidateDashboardData: () => mocks.revalidateDashboardData(),
@@ -203,6 +210,7 @@ describe("GET and DELETE /api/supplies/[id]", () => {
     );
     expect(response.status).toBe(200);
     expect(mocks.delete).toHaveBeenCalledWith({ where: { id: "s1" } });
+    expect(markItemDocumentsDeleted).toHaveBeenCalledWith(expect.anything(), "supply", ["s1"]);
     expect(mocks.revalidateDashboardData).toHaveBeenCalledTimes(1);
   });
 

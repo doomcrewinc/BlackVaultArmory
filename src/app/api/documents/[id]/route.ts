@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { promises as fs } from "fs";
 import { prisma } from "@/lib/prisma";
 import { DOCUMENT_OWNER_INCLUDE } from "@/lib/documents/owner-include";
+import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
+import { removeStoredFile } from "@/lib/files/storage";
 import { requireAuth } from "@/lib/server/auth";
 import { resolveDocumentStoragePath } from "@/lib/upload-security";
 
@@ -18,17 +19,12 @@ async function deleteFileIfSafe(fileUrl: string | null | undefined) {
     return;
   }
 
-  try {
-    const stat = await fs.lstat(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      return;
-    }
-    await fs.unlink(filePath);
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw error;
-    }
-  }
+  await removeStoredFile(filePath);
+}
+
+/** A document marked deleted (its item was deleted) is answered as not found here. */
+async function findLive(id: string) {
+  return prisma.document.findFirst({ where: { id, ...LIVE_DOCUMENT }, select: { id: true, fileUrl: true } });
 }
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -37,8 +33,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   try {
     const { id } = await params;
-    const doc = await prisma.document.findUnique({
-      where: { id },
+    const doc = await prisma.document.findFirst({
+      where: { id, ...LIVE_DOCUMENT },
       include: DOCUMENT_OWNER_INCLUDE,
     });
     if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -58,6 +54,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const body = await req.json();
     const { name, type, notes, firearmId, accessoryId, gearId, ammoStockId, supplyId, kitId } = body;
 
+    if (!(await findLive(id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
     const doc = await prisma.document.update({
       where: { id },
       data: {
@@ -88,10 +85,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
-    const doc = await prisma.document.findUnique({
-      where: { id },
-      select: { id: true, fileUrl: true },
-    });
+    const doc = await findLive(id);
 
     if (!doc) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });

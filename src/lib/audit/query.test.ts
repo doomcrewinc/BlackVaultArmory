@@ -224,7 +224,7 @@ describe("ACTION_GROUPS", () => {
   it("maps each group to exactly the actions the brief specifies", () => {
     expect(ACTION_GROUPS.creates).toEqual(["CREATE"]);
     expect(ACTION_GROUPS.edits).toEqual(["UPDATE"]);
-    expect(ACTION_GROUPS.deletes).toEqual(["DELETE"]);
+    expect(ACTION_GROUPS.deletes).toEqual(["DELETE", "DOCUMENT_PURGED", "DOCUMENTS_PURGED"]);
     expect(ACTION_GROUPS.signins).toEqual(["LOGIN", "LOGIN_FAILED", "LOGOUT"]);
     expect(ACTION_GROUPS.security).toEqual([
       "INVITE_CREATED",

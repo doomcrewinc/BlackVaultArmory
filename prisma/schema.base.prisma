@@ -287,6 +287,12 @@ model Document {
   kit         Kit?       @relation(fields: [kitId], references: [id], onDelete: SetNull)
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
+  // Set when the item the document belonged to is deleted. The document is
+  // then hidden from users, recoverable by an admin in Settings, and removed
+  // with its file DOCUMENT_RETENTION_DAYS later (src/lib/documents/soft-delete.ts).
+  deletedAt   DateTime?
+  // A label of the item it belonged to, e.g. "Firearm: Glock 19".
+  deletedFrom String?
 
   @@index([firearmId])
   @@index([accessoryId])
@@ -296,6 +302,7 @@ model Document {
   @@index([kitId])
   @@index([type])
   @@index([createdAt])
+  @@index([deletedAt])
 }
 
 model RoundCountLog {

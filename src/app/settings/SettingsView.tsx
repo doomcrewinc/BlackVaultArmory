@@ -8,6 +8,7 @@ import { SectionCard } from "@/components/shared/SectionCard";
 import { StatusMessage } from "@/components/shared/StatusMessage";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { FullBackupPanel } from "@/components/settings/FullBackupPanel";
+import { DeletedDocumentsPanel } from "@/components/settings/DeletedDocumentsPanel";
 import { SettingToggleCard } from "@/components/settings/SettingToggleCard";
 import { UnusedPhotoFilesPanel } from "@/components/settings/UnusedPhotoFilesPanel";
 import {
@@ -880,6 +881,14 @@ export function SettingsView({ isAdmin }: { isAdmin: boolean }) {
               />
             </FormField>
           </fieldset>
+        </SectionCard>
+
+        <SectionCard
+          title="Recently deleted documents"
+          actions={isAdmin ? undefined : <AdminsOnlyNote />}
+          description="Documents of deleted items are kept for 30 days, then removed with their files."
+        >
+          <DeletedDocumentsPanel isAdmin={isAdmin} />
         </SectionCard>
 
         <SectionCard

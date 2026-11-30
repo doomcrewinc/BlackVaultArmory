@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { describeError } from "@/lib/photos/errors";
+import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
 import { getCurrentUser } from "@/lib/server/auth";
 import { recordEventBestEffort } from "@/lib/audit/events";
 import { PASS_MAX_UPLOADS, closePass, endReason } from "@/lib/capture/pass";
@@ -31,7 +32,7 @@ export async function GET(_request: NextRequest, { params }: Ctx) {
         orderBy: { createdAt: "asc" },
       }),
       prisma.document.findMany({
-        where: { ...owner, createdAt: { gte: pass.createdAt } },
+        where: { ...owner, ...LIVE_DOCUMENT, createdAt: { gte: pass.createdAt } },
         orderBy: { createdAt: "asc" },
         select: { id: true, name: true, type: true, createdAt: true },
       }),

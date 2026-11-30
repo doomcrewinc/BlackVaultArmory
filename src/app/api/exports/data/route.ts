@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { csvCell } from "@/lib/csv";
 import { prisma } from "@/lib/prisma";
+import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
 import { requireAuth } from "@/lib/server/auth";
 
 type ExportFormat = "csv" | "pdf";
@@ -552,6 +553,7 @@ export async function GET(request: NextRequest) {
 
     if (flags.documents) {
       payload.documents = await prisma.document.findMany({
+        where: LIVE_DOCUMENT,
         include: {
           firearm: { select: { id: true, name: true } },
           accessory: { select: { id: true, name: true } },

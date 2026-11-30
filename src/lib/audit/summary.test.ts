@@ -344,6 +344,27 @@ describe("summarize — capture passes", () => {
   });
 });
 
+describe("summarize — deleted documents", () => {
+  it("DOCUMENT_PURGED names the document and the item it came from", () => {
+    expect(
+      summarize(event({ action: "DOCUMENT_PURGED", entityType: "Document", entityLabel: "Bill of sale", changes: { deletedFrom: "Firearm: Glock 19" } })),
+    ).toBe('Permanently deleted document "Bill of sale" (from Firearm: Glock 19)');
+    expect(summarize(event({ action: "DOCUMENT_PURGED", entityType: "Document", entityLabel: "Bill of sale", changes: null }))).toBe(
+      'Permanently deleted document "Bill of sale"',
+    );
+  });
+
+  it("DOCUMENTS_PURGED gives the counts, singular and plural, and any files left behind", () => {
+    expect(
+      summarize(event({ action: "DOCUMENTS_PURGED", changes: { documents: 3, files: 3, fileFailures: 0, retentionDays: 30 } })),
+    ).toBe("Purged 3 deleted documents older than 30 days");
+    expect(
+      summarize(event({ action: "DOCUMENTS_PURGED", changes: { documents: 1, files: 0, fileFailures: 1, retentionDays: 30 } })),
+    ).toBe("Purged 1 deleted document older than 30 days; 1 file could not be removed");
+    expect(summarize(event({ action: "DOCUMENTS_PURGED", changes: null }))).toBe("Purged 0 deleted documents");
+  });
+});
+
 describe("summarize — exhaustiveness", () => {
   // The `default` branch silently handles any action with no dedicated case,
   // producing "<ACTION> — <who>[ — "label"]" — this iterates every real

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
 import { csvCell, csvQuote } from "@/lib/csv";
 import {
   fullAutoLimitedToExportValue,
@@ -245,6 +246,7 @@ type KitExportRecord = {
 type PrismaWithOptionalDocument = typeof prisma & {
   document?: {
     findMany: (args: {
+      where: typeof LIVE_DOCUMENT;
       orderBy: { createdAt: "asc" }[];
       include: {
         firearm: { select: { id: true; name: true } };
@@ -259,6 +261,7 @@ async function findDocumentsForExport(): Promise<ExportDocumentRecord[]> {
   const prismaMaybeDocument = prisma as PrismaWithOptionalDocument;
   if (!prismaMaybeDocument.document?.findMany) return [];
   return prismaMaybeDocument.document.findMany({
+    where: LIVE_DOCUMENT,
     orderBy: [{ createdAt: "asc" }],
     include: {
       firearm: { select: { id: true, name: true } },

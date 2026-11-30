@@ -16,8 +16,8 @@ const mocks = {
   firearmDelete: vi.fn(),
 };
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
     kit: {
       findUnique: (args: unknown) => mocks.findUnique(args),
       update: (args: unknown) => mocks.update(args),
@@ -29,8 +29,15 @@ vi.mock("@/lib/prisma", () => ({
     accessory: { delete: (args: unknown) => mocks.accessoryDelete(args) },
     ammoStock: { delete: (args: unknown) => mocks.ammoStockDelete(args) },
     firearm: { delete: (args: unknown) => mocks.firearmDelete(args) },
-  },
-}));
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => await fn(prisma),
+  };
+  return { prisma };
+});
+
+// Marking the item's documents deleted is covered by
+// src/lib/documents/item-delete.real-db.test.ts.
+const markItemDocumentsDeleted = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock("@/lib/documents/soft-delete", () => ({ markItemDocumentsDeleted }));
 
 // Photo files are covered by src/app/api/photos/item-delete.test.ts.
 vi.mock("@/lib/photos/store", () => ({
@@ -162,6 +169,7 @@ describe("DELETE /api/kits/[id]", () => {
     );
     expect(response.status).toBe(200);
     expect(mocks.delete).toHaveBeenCalledWith({ where: { id: "k1" } });
+    expect(markItemDocumentsDeleted).toHaveBeenCalledWith(expect.anything(), "kit", ["k1"]);
     expect(mocks.kitItemDelete).not.toHaveBeenCalled();
     expect(mocks.gearDelete).not.toHaveBeenCalled();
     expect(mocks.supplyDelete).not.toHaveBeenCalled();

@@ -910,8 +910,18 @@ on Mac/Linux to find your IP, then open `http://YOUR_IP:3000` on your phone.
 Every firearm, accessory, gear item, kit, ammunition stock and supply has a **Photos** section on its
 page. Add a picture with **Add photo**, give it a label if you like (up to 80 characters), and
 pick **Make main picture** on the one you want shown in lists. Deleting a photo that is the main
-picture clears the main picture. Deleting an item deletes its photos. Its documents are not
-deleted: they stay, no longer attached to anything, as before.
+picture clears the main picture. Deleting an item deletes its photos.
+
+Deleting an item also deletes its documents, but not at once: they disappear from the document
+library and exports straight away, and are kept for **30 days** before they and their files
+are removed for good. Until then an admin can find them in **Settings → Recently deleted
+documents**, which shows each document's name, the item it belonged to, when it was deleted and how
+many days are left. **Download** saves a copy; **Delete now** removes it at once, after you confirm.
+BlackVault removes expired documents when it starts and once a day while it runs (never while a
+full backup or restore is running), and records each removal in the audit log. Backups keep deleted
+documents with their deletion date, so a restore does not restart the 30 days. Updating to this
+version leaves your existing documents as they are: documents left behind by items deleted before
+it stay in the Document Library, no longer attached to anything, where you can delete them by hand.
 
 Pictures can be JPEG, PNG or WebP, up to **25 MB** each. A picture over **100 megapixels** is
 rejected (some phones' 108 and 200 megapixel modes are that large; use a lower setting). Receipts

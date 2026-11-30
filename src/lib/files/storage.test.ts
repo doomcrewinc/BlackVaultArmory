@@ -39,6 +39,8 @@ vi.mock("@/lib/prisma", () => {
       id: "doc-1",
       ...data,
     })),
+    // The document file route serves only a file a live document points at.
+    findFirst: vi.fn().mockResolvedValue({ id: "doc-1" }),
   };
   return {
     prisma: { document, $transaction: async (fn: (tx: unknown) => Promise<unknown>) => await fn({ document }) },

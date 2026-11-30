@@ -95,7 +95,7 @@ describe("GET /api/capture-passes/[id]", () => {
     expect(body.photos[0]).toMatchObject({ id: "ph1", viaPass: true, isMain: true });
     expect(body.documents).toEqual([{ id: "d1", name: "Receipt", type: "RECEIPT", createdAt: "2026-10-04T00:00:00.000Z" }]);
     expect(mocks.photoFindMany.mock.calls[0][0].where).toEqual({ kitId: "k1", viaPass: true, createdAt: { gte: created } });
-    expect(mocks.documentFindMany.mock.calls[0][0].where).toEqual({ kitId: "k1", createdAt: { gte: created } });
+    expect(mocks.documentFindMany.mock.calls[0][0].where).toEqual({ kitId: "k1", deletedAt: null, createdAt: { gte: created } });
   });
 
   it.each([
