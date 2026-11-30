@@ -341,6 +341,32 @@ describe("acquireFullBackupLock", () => {
       await won[0].value.release();
     });
 
+    // The lock names this process's pid as soon as it is written, before the
+    // winner has returned. A second attempt in the same process that reads it
+    // then must see a live holder, not a lock with nobody behind it.
+    it("an attempt in the same process while the winner is still finishing its create is refused", async () => {
+      let resume!: () => void;
+      let created!: () => void;
+      const paused = new Promise<void>((r) => (created = r));
+      const first = acquire(dir, {
+        hooks: {
+          afterLockCreated: () => {
+            created();
+            return new Promise<void>((r) => (resume = r));
+          },
+        },
+      });
+      await paused;
+      const winnerToken = body().token;
+      await expect(acquireFullBackupLock(dir)).rejects.toBeInstanceOf(FullBackupAlreadyRunningError);
+      expect(body().token).toBe(winnerToken); // not replaced
+      resume();
+      const lock = await first;
+      expect(body().token).toBe(winnerToken);
+      expect(readdirSync(dir)).toEqual([FULL_BACKUP_LOCK_NAME]);
+      await lock.release();
+    });
+
     it("a reclaim already under way (fresh .reclaim guard) makes other contenders back off; a guard left by a crashed reclaimer is cleared once stale", async () => {
       const guard = `${lockPath()}.reclaim`;
       plant({ pid: 1, startedAt: "x", hostname: OTHER_HOST, token: "stale" }, FULL_BACKUP_LOCK_STALE_MS * 2);
