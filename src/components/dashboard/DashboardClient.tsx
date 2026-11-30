@@ -461,9 +461,9 @@ function StatsWidget({ data }: { data: DashboardData }) {
       </Link>
       <Link href="/accessories" className="block group">
         <StatCard
-          label="Total Accessories"
+          label="Parts & Attachments"
           value={formatNumber(data.accessoryCount)}
-          subValue="parts & attachments"
+          subValue="optics, magazines & more"
           icon={Crosshair}
           accent="default"
           className="group-hover:border-vault-accent/40 transition-colors cursor-pointer"
@@ -483,7 +483,7 @@ function StatsWidget({ data }: { data: DashboardData }) {
         <StatCard
           label="Total Investment"
           value={formatCurrency(data.totalInvestment)}
-          subValue="firearms + accessories"
+          subValue="firearms + parts"
           icon={DollarSign}
           accent="green"
           className="group-hover:border-vault-accent/40 transition-colors cursor-pointer"
