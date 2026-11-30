@@ -15,16 +15,16 @@ export async function POST(
     }
 
     // Use a transaction to atomically deactivate all other builds and activate this one
-    const [, activatedBuild] = await prisma.$transaction([
-      prisma.build.updateMany({
+    const activatedBuild = await prisma.$transaction(async (tx) => {
+      await tx.build.updateMany({
         where: {
           firearmId: build.firearmId,
           isActive: true,
           id: { not: id },
         },
         data: { isActive: false },
-      }),
-      prisma.build.update({
+      });
+      return tx.build.update({
         where: { id },
         data: { isActive: true },
         include: {
@@ -45,8 +45,8 @@ export async function POST(
             },
           },
         },
-      }),
-    ]);
+      });
+    });
 
     return NextResponse.json(activatedBuild);
   } catch (error) {
