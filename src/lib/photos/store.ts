@@ -5,7 +5,7 @@ import type { Photo, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { describeError } from "./errors";
 import { resolveInside } from "@/lib/files/inside-root";
-import { uploadsRoot, writeEncryptedFile } from "@/lib/files/storage";
+import { removeStoredFile, uploadsRoot, writeEncryptedFile } from "@/lib/files/storage";
 import { processPicture } from "@/lib/images/process";
 import { OWNER_COLUMN, OWNER_DELEGATE, PHOTO_ENTITY_TYPES, type PhotoEntityType } from "./owner";
 
@@ -162,6 +162,39 @@ export function photoFilesFor(
   where: Prisma.PhotoWhereInput,
 ): Promise<Array<{ id: string; fileName: string }>> {
   return prisma.photo.findMany({ where, select: { id: true, fileName: true } });
+}
+
+/**
+ * A single-image upload's URL (`/uploads/images/<folder>/<name>`, written by
+ * /api/images/upload), split into its folder and name. Null for anything
+ * else: a gallery photo, an outside address, a nested or climbing path.
+ */
+const SINGLE_IMAGE_URL = /^\/uploads\/images\/([a-z]+)\/([a-zA-Z0-9_-]{1,100}\.[a-z0-9]{2,5})$/;
+
+type ImageUrlCounter = { count(args: { where: { imageUrl: string } }): Promise<number> };
+
+/**
+ * Removes the file of an item's former main picture once a gallery photo
+ * has replaced it, when it was a single-image upload (not a gallery photo)
+ * and no item's main picture and no image-cache row points to it any more.
+ * Never throws: a failed check keeps the file, a failed removal is logged.
+ */
+export async function removeReplacedMainPicture(url: string): Promise<void> {
+  const match = SINGLE_IMAGE_URL.exec(url);
+  if (!match || match[1] === "photos") return;
+  const [, folder, name] = match;
+  try {
+    const counts = await Promise.all([
+      ...PHOTO_ENTITY_TYPES.map((type) =>
+        (prisma as unknown as Record<string, ImageUrlCounter>)[OWNER_DELEGATE[type]].count({ where: { imageUrl: url } }),
+      ),
+      prisma.imageCache.count({ where: { imageUrl: url } }),
+    ]);
+    if (counts.some((n) => n > 0)) return;
+    await removeStoredFile(resolveInside(path.join(uploadsRoot(), "images"), folder, name));
+  } catch (e) {
+    console.warn(`Could not remove the replaced main picture ${folder}/${name}; it was left behind:`, describeError(e));
+  }
 }
 
 /**

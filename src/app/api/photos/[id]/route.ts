@@ -3,7 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { describeError } from "@/lib/photos/errors";
 import { requireAuth } from "@/lib/server/auth";
 import { ownerOf } from "@/lib/photos/owner";
-import { itemDelegate, normaliseLabel, photoUrl, removePhotoFiles, toPhotoDto } from "@/lib/photos/store";
+import {
+  itemDelegate,
+  normaliseLabel,
+  photoUrl,
+  removePhotoFiles,
+  removeReplacedMainPicture,
+  toPhotoDto,
+} from "@/lib/photos/store";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -38,13 +45,18 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
 
     const { type, id: entityId } = ownerOf(existing);
     const url = photoUrl(existing.fileName);
-    const photo = await prisma.$transaction(async (tx) => {
+    const { photo, replaced } = await prisma.$transaction(async (tx) => {
       const updated = label === undefined ? existing : await tx.photo.update({ where: { id }, data: { label } });
+      let previous: string | null = null;
       if (main === true) {
-        await itemDelegate(tx, type).update({ where: { id: entityId }, data: { imageUrl: url } });
+        const item = itemDelegate(tx, type);
+        previous = (await item.findUnique({ where: { id: entityId }, select: { imageUrl: true } }))?.imageUrl ?? null;
+        await item.update({ where: { id: entityId }, data: { imageUrl: url } });
       }
-      return updated;
+      return { photo: updated, replaced: previous !== null && previous !== url ? previous : null };
     });
+    // After the commit, so the item no longer counts as pointing to it.
+    if (replaced) await removeReplacedMainPicture(replaced);
 
     const item = await itemDelegate(prisma, type).findUnique({ where: { id: entityId }, select: { imageUrl: true } });
     return NextResponse.json({ photo: toPhotoDto(photo, item?.imageUrl ?? null) });

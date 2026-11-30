@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   itemFindUnique: vi.fn(),
   itemUpdate: vi.fn(),
   removePhotoFiles: vi.fn(),
+  removeReplacedMainPicture: vi.fn(),
 }));
 
 vi.mock("@/lib/server/auth", () => ({ requireAuth: mocks.requireAuth }));
@@ -24,6 +25,7 @@ vi.mock("@/lib/prisma", () => {
 vi.mock("@/lib/photos/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/photos/store")>()),
   removePhotoFiles: mocks.removePhotoFiles,
+  removeReplacedMainPicture: mocks.removeReplacedMainPicture,
 }));
 
 import { DELETE, PATCH } from "./route";
@@ -151,6 +153,25 @@ describe("PATCH /api/photos/[id]", () => {
   it("leaves the item alone when main is not requested", async () => {
     await patch({ label: "x" });
     expect(mocks.itemUpdate).not.toHaveBeenCalled();
+    expect(mocks.removeReplacedMainPicture).not.toHaveBeenCalled();
+  });
+
+  it("hands the main picture it replaced to the photo store, after the change", async () => {
+    mocks.itemFindUnique.mockResolvedValue({ imageUrl: "/uploads/images/gear/g1_1700000000000.jpg" });
+    mocks.removeReplacedMainPicture.mockImplementation(async () => {
+      expect(mocks.itemUpdate).toHaveBeenCalled();
+    });
+    expect((await patch({ main: true })).status).toBe(200);
+    expect(mocks.removeReplacedMainPicture).toHaveBeenCalledWith("/uploads/images/gear/g1_1700000000000.jpg");
+  });
+
+  it.each([
+    ["the item had no main picture", null],
+    ["this photo already was it", "/uploads/images/photos/p1.jpg"],
+  ])("removes nothing when %s", async (_name, imageUrl) => {
+    mocks.itemFindUnique.mockResolvedValue({ imageUrl });
+    await patch({ main: true });
+    expect(mocks.removeReplacedMainPicture).not.toHaveBeenCalled();
   });
 });
 
