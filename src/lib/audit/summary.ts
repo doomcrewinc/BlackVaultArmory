@@ -283,6 +283,24 @@ export function summarize(event: AuditEventDto): string {
     case "CAPTURE_PASS_CLOSED":
       return `Closed the phone capture pass for ${quoted(event.entityLabel)}`;
 
+    case "DOCUMENT_PURGED": {
+      // An admin's "Delete now" on a deleted document (Settings):
+      // `changes: { deletedFrom }`.
+      const from = isRecord(event.changes) ? asString(event.changes.deletedFrom) : undefined;
+      return `Permanently deleted document ${quoted(event.entityLabel)}${from ? ` (from ${from})` : ""}`;
+    }
+
+    case "DOCUMENTS_PURGED": {
+      // The daily purge (src/lib/documents/purge.ts):
+      // `changes: { documents, files, fileFailures, retentionDays }`.
+      const c = isRecord(event.changes) ? event.changes : {};
+      const n = typeof c.documents === "number" ? c.documents : 0;
+      const days = typeof c.retentionDays === "number" ? c.retentionDays : undefined;
+      const failed = typeof c.fileFailures === "number" && c.fileFailures > 0 ? c.fileFailures : 0;
+      const head = `Purged ${n} deleted ${n === 1 ? "document" : "documents"}${days ? ` older than ${days} days` : ""}`;
+      return failed ? `${head}; ${failed} ${failed === 1 ? "file" : "files"} could not be removed` : head;
+    }
+
     case "KEY_ROTATED": {
       // `changes: { from, to, counts }` (the key-rotation script).
       const from = isRecord(event.changes) ? asString(event.changes.from) : undefined;

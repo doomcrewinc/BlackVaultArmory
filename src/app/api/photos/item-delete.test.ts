@@ -16,8 +16,12 @@ const delegate = () => ({ findUnique: mocks.findUnique, delete: mocks.del });
 vi.mock("@/lib/prisma", () => {
   const tx = {
     firearm: delegate(),
+    gear: delegate(),
+    kit: delegate(),
+    ammoStock: delegate(),
+    supply: delegate(),
     buildSlot: { findMany: mocks.buildSlotFindMany, updateMany: vi.fn() },
-    accessory: { deleteMany: mocks.accessoryDeleteMany },
+    accessory: { ...delegate(), deleteMany: mocks.accessoryDeleteMany },
     build: { delete: mocks.del },
   };
   return {
@@ -36,6 +40,8 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 vi.mock("@/lib/dashboard/revalidate-dashboard", () => ({ revalidateDashboardData: vi.fn() }));
+// The item's documents are covered by src/lib/documents/item-delete.real-db.test.ts.
+vi.mock("@/lib/documents/soft-delete", () => ({ markItemDocumentsDeleted: vi.fn(async () => 0) }));
 vi.mock("@/lib/photos/store", () => ({
   photoFilesFor: mocks.photoFilesFor,
   removePhotoFiles: mocks.removePhotoFiles,

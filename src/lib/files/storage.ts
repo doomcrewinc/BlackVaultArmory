@@ -212,6 +212,23 @@ export async function readDecryptedFile(absPath: string): Promise<Buffer> {
 }
 
 /**
+ * Removes the stored file at `absPath`. A file that is already gone is not an
+ * error; anything that is not a regular file (a folder, a symlink) is left
+ * alone. Other fs errors propagate, so callers decide whether a failure
+ * matters.
+ */
+export async function removeStoredFile(absPath: string): Promise<void> {
+  try {
+    const stat = await fsp.lstat(absPath);
+    if (!stat.isFile()) return;
+    await fsp.unlink(absPath);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return;
+    throw e;
+  }
+}
+
+/**
  * Headers for every decrypted file response: never cached (D4), plus the
  * security headers the serving routes already sent.
  */

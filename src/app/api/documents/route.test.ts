@@ -45,7 +45,7 @@ describe("GET /api/documents", () => {
     await GET(getRequest("?gearId=g1"));
 
     const { where, include } = mocks.findMany.mock.calls[0][0];
-    expect(where).toEqual({ gearId: "g1" });
+    expect(where).toEqual({ deletedAt: null, gearId: "g1" });
     expect(include.gear).toEqual({ select: { id: true, name: true } });
   });
 
@@ -56,7 +56,7 @@ describe("GET /api/documents", () => {
   ])("filters by %s when provided", async (key, value) => {
     await GET(getRequest(`?${key}=${value}`));
 
-    expect(mocks.findMany.mock.calls[0][0].where).toEqual({ [key]: value });
+    expect(mocks.findMany.mock.calls[0][0].where).toEqual({ deletedAt: null, [key]: value });
   });
 
   it("includes the ammunition, supply and kit relations", async () => {
@@ -68,11 +68,11 @@ describe("GET /api/documents", () => {
     expect(include.kit).toEqual({ select: { id: true, name: true } });
   });
 
-  it("applies no filter when no query params are given", async () => {
+  it("applies no filter but the deleted one when no query params are given", async () => {
     await GET(getRequest());
 
     const { where } = mocks.findMany.mock.calls[0][0];
-    expect(where).toEqual({});
+    expect(where).toEqual({ deletedAt: null });
   });
 });
 

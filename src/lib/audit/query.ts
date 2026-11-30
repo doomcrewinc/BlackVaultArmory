@@ -21,7 +21,7 @@ export type AuditActionGroup = "creates" | "edits" | "deletes" | "signins" | "se
 // of silently, and invisibly, landing in Security.
 const CREATE_ACTIONS: readonly AuditAction[] = ["CREATE"];
 const EDIT_ACTIONS: readonly AuditAction[] = ["UPDATE"];
-const DELETE_ACTIONS: readonly AuditAction[] = ["DELETE"];
+const DELETE_ACTIONS: readonly AuditAction[] = ["DELETE", "DOCUMENT_PURGED", "DOCUMENTS_PURGED"];
 const SIGNIN_ACTIONS: readonly AuditAction[] = ["LOGIN", "LOGIN_FAILED", "LOGOUT"];
 const SECURITY_ACTIONS: readonly AuditAction[] = [
   "INVITE_CREATED",

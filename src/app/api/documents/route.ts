@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { DOCUMENT_OWNER_INCLUDE } from "@/lib/documents/owner-include";
+import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
 import { requireAuth } from "@/lib/server/auth";
 
 export async function GET(req: NextRequest) {
@@ -19,6 +20,7 @@ export async function GET(req: NextRequest) {
 
     const docs = await prisma.document.findMany({
       where: {
+        ...LIVE_DOCUMENT,
         ...(firearmId ? { firearmId } : {}),
         ...(accessoryId ? { accessoryId } : {}),
         ...(gearId ? { gearId } : {}),

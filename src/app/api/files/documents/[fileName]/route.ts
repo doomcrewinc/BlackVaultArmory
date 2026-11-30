@@ -1,18 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { basename } from "path";
+import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/server/auth";
-import { resolveDocumentStoragePath } from "@/lib/upload-security";
-import { FileAtRestError, fileResponseHeaders, readDecryptedFile } from "@/lib/files/storage";
+import { documentFileResponse, documentFileUrls } from "@/lib/documents/file-response";
+import { LIVE_DOCUMENT } from "@/lib/documents/soft-delete";
 
-function guessMimeType(fileName: string): string {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".pdf")) return "application/pdf";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".webp")) return "image/webp";
-  return "application/octet-stream";
-}
-
+/**
+ * Serves a document's file. Only a file that a document not marked deleted
+ * points at is served; a deleted document's file is reachable only through
+ * the admin route under /api/admin/documents/deleted.
+ */
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ fileName: string }> }
@@ -23,28 +20,14 @@ export async function GET(
   try {
     const { fileName } = await params;
     const safeName = basename(fileName);
-    const fileUrl = `/api/files/documents/${safeName}`;
-    const filePath = resolveDocumentStoragePath(fileUrl);
-
-    if (!filePath) {
-      return NextResponse.json({ error: "Invalid file path" }, { status: 400 });
-    }
-
-    const fileBuffer = await readDecryptedFile(filePath);
-
-    return new NextResponse(new Uint8Array(fileBuffer), {
-      headers: fileResponseHeaders(guessMimeType(safeName)),
+    const urls = documentFileUrls(safeName);
+    const live = await prisma.document.findFirst({
+      where: { fileUrl: { in: urls }, ...LIVE_DOCUMENT },
+      select: { id: true },
     });
+    if (!live) return NextResponse.json({ error: "File not found" }, { status: 404 });
+    return await documentFileResponse(urls[0], "GET /api/files/documents/[fileName]");
   } catch (error: unknown) {
-    if (error instanceof FileAtRestError) {
-      console.error(`[documents] ${error.code}${error.causeCode ? ` (${error.causeCode})` : ""} for ${error.path}`);
-      return NextResponse.json({ error: "Failed to read file" }, { status: 500 });
-    }
-
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return NextResponse.json({ error: "File not found" }, { status: 404 });
-    }
-
     console.error("GET /api/files/documents/[fileName] error:", error);
     return NextResponse.json({ error: "Failed to read file" }, { status: 500 });
   }

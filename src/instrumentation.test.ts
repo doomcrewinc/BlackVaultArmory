@@ -12,6 +12,8 @@ const seed = vi.hoisted(() => vi.fn());
 vi.mock("./lib/server/direct-access", () => ({ seedDirectAccessSetting: seed }));
 const ensureSetupToken = vi.hoisted(() => vi.fn());
 vi.mock("./lib/auth/tokens", () => ({ ensureSetupToken }));
+const startDocumentPurgeSchedule = vi.hoisted(() => vi.fn());
+vi.mock("./lib/documents/purge", () => ({ startDocumentPurgeSchedule }));
 
 import { register } from "./instrumentation";
 import { resetPublicUrlCacheForTests } from "./lib/server/public-url";
@@ -29,6 +31,7 @@ beforeEach(() => {
   runStartupDateMigration.mockReset();
   runEncryptionStartup.mockReset();
   runEncryptionStartup.mockResolvedValue({ counts: {} });
+  startDocumentPurgeSchedule.mockReset();
   resetPublicUrlCacheForTests();
 });
 afterEach(() => {
@@ -37,6 +40,26 @@ afterEach(() => {
 });
 
 describe("register", () => {
+  it("starts the deleted-documents purge schedule, and survives it failing to start", async () => {
+    process.env.PUBLIC_URL = "https://vault.example.com";
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    await register();
+    expect(startDocumentPurgeSchedule).toHaveBeenCalledOnce();
+
+    startDocumentPurgeSchedule.mockImplementation(() => {
+      throw new Error("no timers");
+    });
+    await expect(register()).resolves.toBeUndefined();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("does not start the purge schedule during next build", async () => {
+    process.env.PUBLIC_URL = "https://vault.example.com";
+    process.env.NEXT_PHASE = "phase-production-build";
+    await register();
+    expect(startDocumentPurgeSchedule).not.toHaveBeenCalled();
+  });
+
   it("exits 1 with the variable named when PUBLIC_URL is missing", async () => {
     delete process.env.PUBLIC_URL;
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);

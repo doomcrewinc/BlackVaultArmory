@@ -366,6 +366,22 @@ POST finds the files again itself and runs inside `whileNoBackupOrRestore`
 marker is present, and holds the full-backup lock while it deletes. It records
 `UNUSED_PHOTO_FILES_REMOVED`.
 
+Documents are not deleted with their item. Every item-delete route calls
+`markItemDocumentsDeleted` (`src/lib/documents/soft-delete.ts`) on the transaction that deletes the
+item, before the delete, for the item and for every item it deletes with it (a firearm's or a
+build's accessories with `deleteAccessories`). It sets `Document.deletedAt` and `deletedFrom` (a
+label such as `Firearm: Glock 19`); the delete's `SetNull` then clears the owner column. Owner columns
+alone never mean "deleted": a Document Library upload has none, so the migration that added the
+columns changed no rows and existing documents stayed live. A new item
+delete path must call it too. Every user-facing read of `Document` carries `LIVE_DOCUMENT`
+(`deletedAt: null`), including the file route `/api/files/documents/<name>`, which serves a file
+only when a live document points at it. The admin routes under `/api/admin/documents/deleted` are
+the only readers of deleted documents. `purgeExpiredDocuments` (`src/lib/documents/purge.ts`)
+removes rows older than `DOCUMENT_RETENTION_DAYS` (30) and then their files, inside
+`whileNoBackupOrRestore`, with row auditing off and one `DOCUMENTS_PURGED` event (counts only);
+"Delete now" records `DOCUMENT_PURGED`. `src/instrumentation.ts` starts the schedule
+(`startDocumentPurgeSchedule`): once at start, then every 24 hours on an `unref`'d timer.
+
 `sharp` is a native module: the standalone image must carry it. `scripts/ci/encryption-key-linux.sh`
 (step 2e) runs it inside the built container and also checks the capture page's headers and layout
 against the running server.

@@ -207,4 +207,54 @@ describe("backup -> restore round trip for gear", () => {
     expect(doc).not.toBeNull();
     expect(doc?.gearId).toBeNull();
   }, 60_000);
+
+  it("keeps a deleted document's deletedAt and label, so a restore keeps its 30-day clock", async () => {
+    const deletedAt = new Date("2026-11-20T08:30:00.000Z");
+    await prisma.document.create({
+      data: {
+        id: "roundtrip-deleted-doc",
+        name: "Deleted Receipt",
+        type: "RECEIPT",
+        fileUrl: "/api/files/documents/deleted.pdf",
+        deletedAt,
+        deletedFrom: "Firearm: Glock 19",
+      },
+    });
+
+    const { data: backup } = await backupNow();
+    const saved = (backup.documents as Array<Record<string, unknown>>).find((d) => d.id === "roundtrip-deleted-doc");
+    expect(saved).toMatchObject({ deletedAt: deletedAt.toISOString(), deletedFrom: "Firearm: Glock 19" });
+
+    await prisma.document.deleteMany();
+    const response = await restoreBackup(restoreRequest({ meta: { version: backup.meta.version }, ...backup }));
+    expect(response.status).toBe(200);
+
+    const doc = await prisma.document.findUnique({ where: { id: "roundtrip-deleted-doc" } });
+    expect(doc?.deletedAt?.toISOString()).toBe(deletedAt.toISOString());
+    expect(doc?.deletedFrom).toBe("Firearm: Glock 19");
+  }, 60_000);
+
+  it("restores a backup taken before documents could be marked deleted: the columns come back null", async () => {
+    const { data: backup } = await backupNow();
+    const old = {
+      ...backup,
+      documents: (backup.documents as Record<string, unknown>[]).map((row) => {
+        const copy = { ...row };
+        delete copy.deletedAt;
+        delete copy.deletedFrom;
+        return copy;
+      }),
+    };
+    expect(old.documents.length).toBeGreaterThan(0);
+
+    const response = await restoreBackup(restoreRequest(old));
+    expect(response.status).toBe(200);
+
+    const docs = await prisma.document.findMany();
+    expect(docs).toHaveLength(old.documents.length);
+    for (const d of docs) {
+      expect(d.deletedAt).toBeNull();
+      expect(d.deletedFrom).toBeNull();
+    }
+  }, 60_000);
 });

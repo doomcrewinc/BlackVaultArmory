@@ -138,6 +138,9 @@ export const DATE_ONLY_EXCLUDED_FIELDS = [
   "AuditEvent.at",
   // A gallery photo's creation moment: row bookkeeping, read for ordering.
   "Photo.createdAt",
+  // When a document's item was deleted: the instant its 30-day retention
+  // counts from, compared against the purge cutoff.
+  "Document.deletedAt",
   // A capture pass's lifetime: true instants compared against the clock.
   "CapturePass.createdAt",
   "CapturePass.expiresAt",

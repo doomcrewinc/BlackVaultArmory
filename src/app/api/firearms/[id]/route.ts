@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { markItemDocumentsDeleted } from "@/lib/documents/soft-delete";
 import { ownerWhere } from "@/lib/photos/owner";
 import { photoFilesFor, removePhotoFiles } from "@/lib/photos/store";
 import { revalidateDashboardData } from "@/lib/dashboard/revalidate-dashboard";
@@ -327,6 +328,7 @@ export async function DELETE(
       if (buildIds.length > 0) {
         if (deleteAccessories) {
           if (accessoryIds.length > 0) {
+            await markItemDocumentsDeleted(tx, "accessory", accessoryIds);
             await tx.accessory.deleteMany({
               where: { id: { in: accessoryIds } },
             });
@@ -339,6 +341,7 @@ export async function DELETE(
         }
       }
 
+      await markItemDocumentsDeleted(tx, "firearm", [id]);
       await tx.firearm.delete({ where: { id } });
     });
     await removePhotoFiles(files);

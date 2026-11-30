@@ -26,6 +26,8 @@ export const AUDIT_ACTIONS = [
   "CAPTURE_PASS_CREATED",
   "CAPTURE_PASS_CLOSED",
   "UNUSED_PHOTO_FILES_REMOVED",
+  "DOCUMENT_PURGED",
+  "DOCUMENTS_PURGED",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

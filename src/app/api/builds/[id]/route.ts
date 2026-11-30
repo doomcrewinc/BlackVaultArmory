@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { markItemDocumentsDeleted } from "@/lib/documents/soft-delete";
 import { revalidateDashboardData } from "@/lib/dashboard/revalidate-dashboard";
 import { photoFilesFor, removePhotoFiles } from "@/lib/photos/store";
 
@@ -142,6 +143,7 @@ export async function DELETE(
     await prisma.$transaction(async (tx) => {
       if (deleteAccessories) {
         if (accessoryIds.length > 0) {
+          await markItemDocumentsDeleted(tx, "accessory", accessoryIds);
           await tx.accessory.deleteMany({ where: { id: { in: accessoryIds } } });
         }
       } else {

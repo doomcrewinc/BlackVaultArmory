@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { markItemDocumentsDeleted } from "@/lib/documents/soft-delete";
 import { ownerWhere } from "@/lib/photos/owner";
 import { photoFilesFor, removePhotoFiles } from "@/lib/photos/store";
 import { revalidateDashboardData } from "@/lib/dashboard/revalidate-dashboard";
@@ -314,7 +315,10 @@ export async function DELETE(
     }
 
     const files = await photoFilesFor(ownerWhere("accessory", id));
-    await prisma.accessory.delete({ where: { id } });
+    await prisma.$transaction(async (tx) => {
+      await markItemDocumentsDeleted(tx, "accessory", [id]);
+      await tx.accessory.delete({ where: { id } });
+    });
     await removePhotoFiles(files);
     revalidateDashboardData();
 

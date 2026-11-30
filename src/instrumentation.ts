@@ -68,4 +68,14 @@ export async function register() {
   } catch (error) {
     console.error("[auth] setup token failed; the server will continue:", error);
   }
+  try {
+    if (process.env.NEXT_RUNTIME !== "nodejs") return;
+    if (process.env.NEXT_PHASE === "phase-production-build") return;
+    // Removes documents deleted with their item more than 30 days ago: once
+    // now, without holding up the start, and then once a day.
+    const { startDocumentPurgeSchedule } = await import("./lib/documents/purge");
+    startDocumentPurgeSchedule();
+  } catch (error) {
+    console.error("[documents] purge schedule failed to start; the server will continue:", error);
+  }
 }
