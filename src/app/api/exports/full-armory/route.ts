@@ -573,7 +573,7 @@ function buildExportPdfLines(payload: FullArmoryExportResponse): string[] {
   } else {
     payload.gear.forEach((row, index) => {
       // Each value gets its own labelled segment — the rating is never folded
-      // into the category, which is the phase-3 "Class: PISTOL" mistake.
+      // into the category, which would print "Class: PISTOL" for an SBR.
       // Printed only where there is something to print, the same rule the NFA
       // line below follows: "Protection: N/A" on every knife and case would
       // double the page count to say nothing, and a plate's rating would be
@@ -613,8 +613,8 @@ function buildExportPdfLines(payload: FullArmoryExportResponse): string[] {
   } else {
     payload.kits.forEach((row, index) => {
       // SIX labelled segments, one per value, never collapsed into a sentence
-      // — the phase-3 "Class: PISTOL" mistake was two fields sharing a column,
-      // and "Bugout Bag: 12 items, 2 missing, 2026-11-01" is the same mistake.
+      // — two fields sharing a column is how "Class: PISTOL" gets printed for
+      // an SBR, and "Bugout Bag: 12 items, 2 missing, 2026-11-01" is the same mistake.
       // `Expires` uses the shared expirySegment helper, so a kit with nothing
       // dated in it prints nothing rather than "Expires: N/A (none)" — the one
       // convention the gear and supply blocks above already follow.

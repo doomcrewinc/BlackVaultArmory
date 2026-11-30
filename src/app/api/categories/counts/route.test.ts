@@ -92,8 +92,8 @@ describe("GET /api/categories/counts", () => {
 
   it("counts gear for gear-backed sections (knives, cases), each from its own bare where", async () => {
     const body = await (await GET()).json();
-    // Phase 5 gave cases a plain explicit list (the gear catch-all moved to
-    // other-prep), so both are the same "bare `in`" shape now — the mock
+    // Cases has a plain explicit list (the gear catch-all lives on
+    // other-prep), so both are the same "bare `in`" shape — the mock
     // answers 7 to either.
     expect(body.counts.knives).toBe(7);
     expect(body.counts.cases).toBe(7);
@@ -214,11 +214,11 @@ describe("GET /api/categories/counts", () => {
   });
 
   it("counts kits from the kit delegate, not as a silent zero", async () => {
-    // The route used to probe four hand-listed where-builders with no
-    // exhaustiveness guard, so phase 6's `kit` source walked straight past
-    // it: `counts.kits` would have been 0 forever, a nav badge reading zero
-    // beside a section full of kits, with nothing failing. It now walks the
-    // section's own declared kinds behind a `never` guard.
+    // The route walks the section's own declared kinds behind a `never`
+    // guard. Probing a hand-listed set of where-builders with no
+    // exhaustiveness guard would walk straight past the `kit` source:
+    // `counts.kits` would be 0 forever, a nav badge reading zero beside a
+    // section full of kits, with nothing failing.
     const body = await (await GET()).json();
     expect(body.counts.kits).toBe(7);
     // `{}` — all kits, by spec — reaching the delegate unchanged.

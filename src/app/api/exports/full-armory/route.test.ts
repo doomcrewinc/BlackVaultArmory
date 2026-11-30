@@ -1428,7 +1428,7 @@ describe("GET /api/exports/full-armory", () => {
       ).json();
 
       // Three distinct fields. The rating is NOT folded into the category —
-      // that fold is what printed "Class: PISTOL" for an SBR in phase 3.
+      // that fold would print "Class: PISTOL" for an SBR.
       expect(json.gear[0]).toMatchObject({
         category: "Armor",
         expirationDate: "2026-01-01",
@@ -1610,8 +1610,8 @@ describe("GET /api/exports/full-armory", () => {
       await GET(new NextRequest("http://localhost/api/exports/full-armory"))
     ).json();
 
-    // Six values, six fields. None folded into another — the phase-3 mistake
-    // was two fields sharing a column.
+    // Six values, six fields. None folded into another — two fields sharing
+    // a column is the mistake.
     expect(json.kits).toHaveLength(1);
     expect(json.kits[0]).toMatchObject({
       kitId: "kit-1",

@@ -1017,6 +1017,45 @@ address trusts **every** container on the host, not just your proxy — run your
 the same Docker network as BlackVault instead, so its real container IP shows up in the
 rejected-connection log.
 
+### A proxy in Docker on the same host
+
+If your proxy (Caddy, Nginx Proxy Manager, Traefik...) is itself a container on the same
+machine, put it on BlackVault's Docker network and have it forward to `blackvault:3000`.
+Don't forward to the host's IP and published port.
+
+1. Find BlackVault's network. Compose names it after the folder you installed into, for
+   example `blackvaultarmory_default`:
+
+   ```bash
+   docker network ls | grep default
+   ```
+
+2. Attach your proxy container to it. In the proxy's own `docker-compose.yml`:
+
+   ```yaml
+   services:
+     proxy:
+       networks: [default, blackvault]
+   networks:
+     blackvault:
+       name: blackvaultarmory_default
+       external: true
+   ```
+
+   Then point the proxy's upstream at `http://blackvault:3000`.
+
+3. Browse to BlackVault through the proxy once and read the address it was rejected from
+   (see **Finding the right value** above). That is your proxy's address on BlackVault's
+   network, the one to put in `BLACKVAULT_TRUSTED_PROXIES`.
+
+   A container's IP can change when it is recreated, so you can trust the network's whole
+   range instead (for example `172.28.0.0/16`, from
+   `docker network inspect blackvaultarmory_default`). Every container on that network is
+   then trusted, so keep only BlackVault, its database and the proxy on it.
+
+The only symptom of a wrong value is one `[gate] rejected` line in BlackVault's log for
+each refused connection; the browser just sees the connection drop.
+
 **Docker Desktop / OrbStack:** the gate logs that peer addresses are unreliable there, so
 trusted-proxy matching may not tell your proxy apart from other clients. This is a logged
 warning only; it doesn't change behavior.

@@ -120,7 +120,7 @@ export default function EditAccessoryPage() {
         setDataLoading(false);
       })
       .catch(() => {
-        setDataError("Failed to load accessory");
+        setDataError("Failed to load the item");
         setDataLoading(false);
       });
   }, [accessoryId]);
@@ -182,7 +182,7 @@ export default function EditAccessoryPage() {
       const json = await res.json();
 
       if (!res.ok) {
-        setError(json.error ?? "Failed to update accessory");
+        setError(json.error ?? "Failed to update the item");
         setLoading(false);
         return;
       }
@@ -222,12 +222,12 @@ export default function EditAccessoryPage() {
     return (
       <div className="flex flex-col items-center justify-center min-h-full gap-4">
         <AlertCircle className="w-10 h-10 text-[#E53935]" />
-        <p className="text-[#E53935]">Invalid accessory route.</p>
+        <p className="text-[#E53935]">Invalid item link.</p>
         <Link
-          href="/accessories"
+          href="/"
           className="text-sm text-[#00C2FF] hover:underline"
         >
-          Back to Accessories
+          Back to Home
         </Link>
       </div>
     );
@@ -237,12 +237,12 @@ export default function EditAccessoryPage() {
     return (
       <div className="flex flex-col items-center justify-center min-h-full gap-4">
         <AlertCircle className="w-10 h-10 text-[#E53935]" />
-        <p className="text-[#E53935]">{dataError ?? "Accessory not found"}</p>
+        <p className="text-[#E53935]">{dataError ?? "Item not found"}</p>
         <Link
-          href="/accessories"
+          href="/"
           className="text-sm text-[#00C2FF] hover:underline"
         >
-          Back to Accessories
+          Back to Home
         </Link>
       </div>
     );
@@ -621,7 +621,7 @@ export default function EditAccessoryPage() {
                 name="notes"
                 rows={3}
                 defaultValue={accessory.notes ?? ""}
-                placeholder="Any additional notes about this accessory..."
+                placeholder="Any additional notes about this item..."
                 className={`${INPUT_CLASS} resize-none`}
               />
             </div>

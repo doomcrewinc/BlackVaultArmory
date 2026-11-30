@@ -511,16 +511,15 @@ export default function FullArmoryPreviewPage() {
                   <th className="py-2 pr-4 text-right">Purchase</th>
                   <th className="py-2 pr-4 text-right">Value</th>
                   {/* Three separate columns, never folded together or into
-                      Category. Phase 3 folded a firearm's platform into its NFA
-                      class and printed "Class: PISTOL" for an SBR; a plate is
+                      Category. Folding a firearm's platform into its NFA
+                      class prints "Class: PISTOL" for an SBR; a plate is
                       an Armor item rated NIJ III+ in a Medium SAPI cut, and a
                       claims sheet needs all three read separately. */}
                   <th className="py-2 pr-4 text-left">Expires</th>
                   {/* Screen-only, and NOT because they matter less: thirteen
                       columns measure 838px against the 654px a letter page
                       leaves for a table here, so on paper the last three ran
-                      off the right edge and were cut — the phase-3 failure
-                      exactly. They print in Gear Detail below instead, the
+                      off the right edge and were cut. They print in Gear Detail below instead, the
                       same split Master Inventory and NFA Paperwork use.
                       `Expires` stays in this table because every category can
                       carry a date and the nine remaining columns measure
@@ -685,8 +684,8 @@ export default function FullArmoryPreviewPage() {
             <table className="w-full text-xs border-collapse" data-print-measure="kits">
               <thead>
                 <tr className="border-b border-vault-border text-vault-text-faint">
-                  {/* NINE columns, each one value. Phase 3 folded a firearm's
-                      platform into its NFA class and printed "Class: PISTOL"
+                  {/* NINE columns, each one value. Folding a firearm's
+                      platform into its NFA class prints "Class: PISTOL"
                       for an SBR; "Bugout Bag — 12 items (2 missing)" is the
                       same mistake in a nicer font. */}
                   <th className="py-2 pr-4 text-left">Name</th>

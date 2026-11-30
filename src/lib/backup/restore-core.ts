@@ -171,8 +171,9 @@ async function normalizeLegacyNfaDatesInRows(rows: Record<string, unknown[]>): P
  * hand-edited-file scenario: a backup written by a later build that added an
  * NFA class is the case src/lib/categories.ts's catch-all section documents
  * and deliberately accommodates ("a backup written by a later version that
- * added a class this build lacks"). Phase 1 chose "visible in the wrong-ish
- * place" over "silently altered"; restore now agrees with it. Backups whose
+ * added a class this build lacks"). That section prefers "visible in the
+ * wrong-ish place" over "silently altered", and restore follows the same
+ * rule. Backups whose
  * classes this build understands are still normalized, which is the hole this
  * function was written to close.
  */

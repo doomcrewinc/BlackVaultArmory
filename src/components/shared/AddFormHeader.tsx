@@ -9,7 +9,7 @@ import type { AddFormState } from "./useAddFormContext";
 /** Where Back goes (null: the previous page) and what the form says by default. */
 const FORM_COPY = {
   accessory: {
-    back: { href: "/accessories", label: "Accessories" },
+    back: { href: "/accessories", label: "Parts & Attachments" },
     intro: "Register a new part or attachment in the arsenal.",
     introForSection: (noun: string) => `Register a new ${noun} in the arsenal.`,
   },

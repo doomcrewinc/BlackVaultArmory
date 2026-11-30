@@ -113,10 +113,8 @@ describe("GET /api/search", () => {
       { model: containsInsensitive("bug") },
       { category: containsInsensitive("bug") },
       // "bug" matches the BUGOUT label, so the label clause fires too. Derived
-      // from GEAR_CATEGORY_LABELS rather than hardcoded: the phase-4 comment on
-      // gearCategoriesMatchingLabel predicted this would start firing "the day"
-      // a matching category was added, and phase 5 added it — but this
-      // expectation was a literal, so it broke instead of covering the case.
+      // from GEAR_CATEGORY_LABELS rather than hardcoded, so it keeps covering
+      // the case as categories are added instead of breaking on a literal.
       { category: { in: bugCategories } },
     ]);
 
@@ -223,8 +221,8 @@ describe("GET /api/search", () => {
 
   // Derived from GEAR_CATEGORIES, not a hardcoded pair. Today's two labels
   // ("Knife", "Case") differ from their tokens only by case, so this passes
-  // pre-fix for them; it is here so the day phase 5 adds a multi-word
-  // category (FIRST_AID -> "First Aid") it is covered without anyone
+  // pre-fix for them; it is here so a multi-word category
+  // (FIRST_AID -> "First Aid") is covered without anyone
   // remembering to extend the test.
   it.each([...GEAR_CATEGORIES])(
     "finds the %s gear category by its human label",
@@ -267,8 +265,8 @@ describe("GET /api/search", () => {
       { category: containsInsensitive("zzzz") },
     ]);
   });
-  // ─── Phase 5's eighteen new categories ───────────────────────────────────
-  // The derivation was PREDICTED to cover them (see the comment on
+  // ─── The multi-word and preparedness gear categories ─────────────────────
+  // The derivation is expected to cover them (see the comment on
   // gearCategoriesMatchingLabel). These verify it rather than trusting it.
 
   it("finds an ARMOR gear item when searching for armor", async () => {
@@ -433,8 +431,7 @@ describe("GET /api/search", () => {
     // only name and notes. A user reading that sees a bug, not a decision.
     //
     // PIN THE DERIVED LIST FIRST. A derived expectation that collapses to
-    // `{ in: [] }` passes while asserting nothing, which a phase-5 review
-    // caught in this very file's neighbourhood.
+    // `{ in: [] }` passes while asserting nothing.
     const matching = KIT_CATEGORIES.filter((c) =>
       KIT_CATEGORY_LABELS[c].toLowerCase().includes("medical"),
     );

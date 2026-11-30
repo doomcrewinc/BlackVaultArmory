@@ -194,8 +194,8 @@ describe("POST /api/images/upload", () => {
     expect(json.error).toContain("Invalid file type");
   });
 
-  // Kit.imageUrl shipped with the model and was a dead column until phase 6
-  // task 6 wired this allowlist, ImagePicker's union and the kit edit form.
+  // Kit.imageUrl is only usable because this allowlist, ImagePicker's union
+  // and the kit edit form all accept "kit".
   it("accepts kit as an entity type", async () => {
     const response = await POST(uploadRequest("kit"));
     const json = await response.json();

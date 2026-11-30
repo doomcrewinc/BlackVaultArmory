@@ -22,11 +22,10 @@ function gearCategoryLabel(category: string): string {
  * supplies below, and for the same reason: the column stores the token while
  * every surface displays the label.
  *
- * This now changes results. It was written while the enum held only KNIFE and
- * CASE, whose labels differ from their tokens by case alone — something
- * containsInsensitive already handled — against the multi-word categories
- * gear.ts promised were coming. Phase 5 added eighteen, and exactly three of
- * the twenty labels now differ from their token by more than case:
+ * This changes results for multi-word categories. KNIFE and CASE have labels
+ * that differ from their tokens by case alone, which containsInsensitive
+ * already handles; of the twenty gear categories, exactly three
+ * labels differ from their token by more than case:
  * MEDICAL_KIT is "Medical Kit", WATER_TREATMENT is "Water Treatment" and
  * CBRN is "CBRN Protection". Without this, a search for "medical kit" or
  * "water treatment" — what every surface in the app displays — matched no

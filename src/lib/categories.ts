@@ -41,9 +41,9 @@ export type SectionSource = "firearm" | "accessory" | "gear" | "supply" | "kit";
  * A tautological `where` (`{ OR: [{ category: { in: ALL } }, { category: {
  * notIn: ALL } }] }`) was the alternative, and was rejected: it would satisfy
  * a guard built to detect unfiltered queries while BEING an unfiltered query.
- * That is the dead-guard shape phase 5 spent itself removing — the invariant
- * "every query this loader issues carries a filter" has genuinely stopped
- * being true, and the guard should say so out loud instead of being fooled.
+ * That is the dead-guard shape: the invariant
+ * "every query this loader issues carries a filter" is genuinely not
+ * true for these kinds, and the guard should say so out loud instead of being fooled.
  *
  * `satisfies` keeps the entries inside `SectionSource`, so a renamed source
  * kind is a compile error here rather than a silently dead exemption.
@@ -476,8 +476,8 @@ export const CATEGORY_SECTIONS: CategorySection[] = [
       "receivers",
       "Add your lower and upper receivers to track them here.",
     ),
-    label: "Lowers",
-    description: "Receivers",
+    label: "Receivers",
+    description: "Lowers & uppers",
     group: "gear",
     icon: "Layers",
     sources: [accessorySection(RECEIVER_TYPES)],
@@ -945,8 +945,7 @@ export function sectionNounFor(
 export function sectionIsRenderable(section: CategorySection): boolean {
   const kinds = sectionSources(section);
   if (kinds.length === 0) return false;
-  // The `: boolean` return annotation is LOAD-BEARING and was missing until
-  // phase 6 added the `kit` source and caught it. `Array.prototype.every`
+  // The `: boolean` return annotation is LOAD-BEARING. `Array.prototype.every`
   // takes `(value) => unknown`, so with no annotation the callback's inferred
   // `boolean | undefined` was assignable to the contextual type and the
   // switch's exhaustiveness was NEVER CHECKED: adding a fifth SectionSource

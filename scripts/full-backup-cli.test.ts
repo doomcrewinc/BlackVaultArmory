@@ -694,7 +694,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
       );
       await buildScripts({ entryDir, outDir });
 
-      // Ruling R8: the 300 MB cap is the spec's, and it is asserted on Linux —
+      // The 300 MB cap is the spec's, and it is asserted on Linux —
       // the image is the supported runtime. Elsewhere (a macOS dev machine
       // counts freed-but-not-yet-reclaimed pages in RSS and measures ~385 MB
       // for the same run) the bound is 512 MB, and the peak is logged.

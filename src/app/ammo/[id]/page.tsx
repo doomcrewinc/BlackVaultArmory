@@ -20,9 +20,9 @@ import { ArrowLeft, Pencil, DollarSign, Calendar, MapPin } from "lucide-react";
  * The ammo lot detail page — the fifth and last inventory kind to get one.
  *
  * Its reason for existing is the spec's allocation rule: "the item AND every
- * kit holding it show '14 of 12 assigned'". Phase 6 shipped the kit half, the
- * item half landed on gear, supplies, accessories and firearms, and ammo was
- * missed for one reason only — there was no page to render it on. There is now.
+ * kit holding it show '14 of 12 assigned'". Kit detail shows the kit half;
+ * the item half is on the gear, supply, accessory, firearm and ammo detail
+ * pages. Ammo needs its own page for it, since there is nowhere else to render it.
  *
  * The photo gallery and the documents panel sit above the ledger: `Document`
  * and `Photo` both carry an `ammoStockId`.

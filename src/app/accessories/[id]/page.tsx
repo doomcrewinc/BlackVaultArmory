@@ -140,7 +140,7 @@ export default function AccessoryDetailPage() {
   const [fetchError, setError] = useState<string | null>(null);
   // A missing route id never fetches: it is an error from the first render.
   const loading = id ? fetchLoading : false;
-  const error = id ? fetchError : "Invalid accessory route.";
+  const error = id ? fetchError : "Invalid item link.";
 
   // ADMIN-only History section. This page is a client component (fetches
   // its own data from /api/accessories/:id) with no server-rendered auth
@@ -196,7 +196,7 @@ export default function AccessoryDetailPage() {
         setLoading(false);
       })
       .catch(() => {
-        setError("Failed to load accessory");
+        setError("Failed to load the item");
         setLoading(false);
       });
   }, [id]);
@@ -302,9 +302,9 @@ export default function AccessoryDetailPage() {
     return (
       <div className="flex flex-col items-center justify-center min-h-full gap-3">
         <AlertCircle className="w-10 h-10 text-[#E53935]" />
-        <p className="text-[#E53935]">{error ?? "Accessory not found"}</p>
-        <Link href="/accessories" className="text-sm text-[#00C2FF] hover:underline">
-          Back to Accessories
+        <p className="text-[#E53935]">{error ?? "Item not found"}</p>
+        <Link href="/" className="text-sm text-[#00C2FF] hover:underline">
+          Back to Home
         </Link>
       </div>
     );
@@ -347,7 +347,7 @@ export default function AccessoryDetailPage() {
             className="flex items-center gap-1.5 text-[#E8EDF2]/80 hover:text-vault-text text-sm transition-colors bg-vault-bg/60 backdrop-blur-sm px-3 py-1.5 rounded-md border border-[#1C2530]/60"
           >
             <ArrowLeft className="w-4 h-4" />
-            {section?.label ?? "Accessories"}
+            {section?.label ?? "Parts & Attachments"}
           </Link>
           <div className="flex items-center gap-2">
             {accessory.imageUrl && imageFilename && (
