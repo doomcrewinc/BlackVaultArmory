@@ -350,10 +350,21 @@ describe("health wait: only the status word healthy is success", () => {
   const stubSleep = () => fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const polls = (c: string) => callLines(c).filter((l) => l.startsWith("compose ps")).length;
 
-  it.each([
+  /** Each health-wait case runs against both scripts: install.sh answers its questions, update.sh only confirms the URL. */
+  const BOTH_SCRIPTS: Array<[string, string]> = [
     ["install.sh", INSTALL_ANSWERS],
     ["update.sh", "\n"],
-  ])("%s: asks Compose only for the container id (no --format template, which Compose 2.20 refuses), then docker inspect on that id, not on a container name", (script, answers) => {
+  ];
+  /** A fresh clone (with a configured install for update.sh), instant sleeps, then the script run. */
+  function runAfterSetup(script: string, answers: string, env: Record<string, string> = {}) {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    stubSleep();
+    return run(dir, script, answers, env);
+  }
+
+  it.each(BOTH_SCRIPTS)("%s: asks Compose only for the container id (no --format template, which Compose 2.20 refuses), then docker inspect on that id, not on a container name", (script, answers) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
@@ -367,10 +378,7 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).not.toContain("did not become healthy");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: a `docker compose run` container listed first is not the app: its state is ignored", (script, answers) => {
+  it.each(BOTH_SCRIPTS)("%s: a `docker compose run` container listed first is not the app: its state is ignored", (script, answers) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
@@ -384,44 +392,23 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).toMatch(/unhealthy/i);
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: only a `docker compose run` container is there: no app container, a failed start after three sightings", (script, answers) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_ONEOFF: "1", BV_STUB_HEALTH: "" });
+  it.each(BOTH_SCRIPTS)("%s: only a `docker compose run` container is there: no app container, a failed start after three sightings", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_ONEOFF: "1", BV_STUB_HEALTH: "" });
     expect(r.code, r.out).toBe(1);
     expect(polls(r.calls)).toBe(3);
     expect(r.out).toContain("no running BlackVault container");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: docker inspect fails every time: not counted as a sighting, the full wait, the warning, exit 0", (script, answers) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_INSPECT_FAIL: "1" });
+  it.each(BOTH_SCRIPTS)("%s: docker inspect fails every time: not counted as a sighting, the full wait, the warning, exit 0", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_INSPECT_FAIL: "1" });
     expect(r.code, r.out).toBe(0);
     expect(polls(r.calls)).toBe(60);
     expect(r.out).toContain("did not become healthy within two minutes");
     expect(r.out).not.toContain("no running BlackVault container");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: unhealthy is not reported as running, the output says unhealthy, and the exit status is 1", (script, answers) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_HEALTH: "running unhealthy" });
+  it.each(BOTH_SCRIPTS)("%s: unhealthy is not reported as running, the output says unhealthy, and the exit status is 1", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_HEALTH: "running unhealthy" });
     // A cron job or a calling script must see the failure; the summary and
     // the log hint are still printed first.
     expect(r.code, r.out).toBe(1);
@@ -435,15 +422,8 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).not.toContain("Update complete.");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: still starting when the wait runs out: says it did not become healthy, and still exits 0 (a slow first start is not a failure)", (script, answers) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_HEALTH: "running starting" });
+  it.each(BOTH_SCRIPTS)("%s: still starting when the wait runs out: says it did not become healthy, and still exits 0 (a slow first start is not a failure)", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_HEALTH: "running starting" });
     expect(r.code, r.out).toBe(0);
     expect(polls(r.calls)).toBe(60);
     expect(r.out).toContain("did not become healthy");
@@ -466,11 +446,7 @@ describe("health wait: only the status word healthy is success", () => {
     ["install.sh", "", INSTALL_ANSWERS, "no running BlackVault container"],
     ["update.sh", "", "\n", "no running BlackVault container"],
   ])("%s: state %j is a failed start: the wait ends after three sightings, the output says so and names the log command, exit 1", (script, status, answers, words) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_HEALTH: status });
+    const r = runAfterSetup(script, answers, { BV_STUB_HEALTH: status });
     expect(r.code, r.out).toBe(1);
     expect(polls(r.calls)).toBe(3);
     expect(r.out).toContain(words);
@@ -485,10 +461,7 @@ describe("health wait: only the status word healthy is success", () => {
 
   // Docker may not answer at all.
   // A query that FAILS says nothing about the container: it is not "missing".
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: the status query fails every time: the full wait, the old warning, exit 0, and the setup token is still shown", (script, answers) => {
+  it.each(BOTH_SCRIPTS)("%s: the status query fails every time: the full wait, the old warning, exit 0, and the setup token is still shown", (script, answers) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
@@ -503,10 +476,7 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).toContain("and enter the setup token: ABCD-EFGH-JKMN-PQRS");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: the status query fails five times, then reports healthy: success, exit 0 (failed queries are not counted as sightings)", (script, answers) => {
+  it.each(BOTH_SCRIPTS)("%s: the status query fails five times, then reports healthy: success, exit 0 (failed queries are not counted as sightings)", (script, answers) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
