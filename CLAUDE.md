@@ -108,6 +108,9 @@ runs the one test that needs a built app; `npm test` skips it.
   `Migration drift (sqlite + postgres)`, `Windows installer logic (Docker stubbed)`,
   `Encryption key on Linux Docker`, `Docker image builds`. From outside it (their own GitHub
   apps): `SonarCloud Code Analysis`, `code/snyk` and `security/snyk`.
+- `master` has a ruleset: no deletion, no force push, linear history, and the `ci.yml` checks
+  above plus SonarCloud passed on the commit. Renaming one of those checks means renaming it in
+  the ruleset too. See "Promoting `develop` to `latest`" in `CONTRIBUTING.md`.
 - There are no release tags and no release branches. The version is CalVer plus a short sha
   (`2026.9.26-81f8b3a`), derived from the commit. A merge to `develop` publishes `:develop` and
   `:<calver>-<sha7>`; nothing else publishes. `:latest` moves only when the Promote workflow

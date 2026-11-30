@@ -603,6 +603,15 @@ The jobs, in order; each refuses on failure:
 just that job: in the failed run, **Re-run failed jobs**. The gate's recorded digest is reused, so
 it re-tags the same image that was tested. It is safe to repeat.
 
+**`master` is protected by the repository ruleset "master: promote only".** It refuses deleting
+`master`, a push that is not a fast-forward, and a merge commit. It also refuses a commit unless the
+`ci.yml` checks listed in `CLAUDE.md` and `SonarCloud Code Analysis` have passed on it. Promote's
+push meets all four, because it fast-forwards to a `develop` commit CI has already run on. The
+ruleset does not require a pull request and does not require the Snyk checks: Promote pushes
+without a pull request, and Snyk reports only on pull requests, never on the merged commit, so
+either rule would refuse every promotion. When a required check is renamed in `ci.yml`, rename it
+in the ruleset too (Settings, Rules, Rulesets), or every promotion is refused.
+
 **The first promotion must set `upgrade_from`.** `master` still holds the V1-era code, which is not a
 meaningful start point. Dispatch the first promotion with `upgrade_from` set to the version of a real
 `develop` install, the tag its Settings page or `/api/health` reports (for example `2026.9.26-81f8b3a`).
