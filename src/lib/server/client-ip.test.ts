@@ -31,3 +31,29 @@ describe("getClientIpFromHeaders", () => {
     expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "1.2.3.4" }), untrusted)).toBeNull();
   });
 });
+
+describe("the address every caller gets is bare", () => {
+  it.each([
+    ["1.2.3.4", "1.2.3.4"],
+    ["1.2.3.4:5678", "1.2.3.4"],
+    ["::1", "::1"],
+    ["[::1]", "::1"],
+    ["[::1]:443", "::1"],
+    ["2001:db8::1", "2001:db8::1"],
+    ["[2001:db8::1]:8443", "2001:db8::1"],
+    ["::ffff:1.2.3.4", "::ffff:1.2.3.4"],
+    ["fe80::1%eth0", "fe80::1%eth0"],
+    ["unknown", null],
+    ["1.2.3.4:notaport", null],
+    ["999.1.1.1", null],
+    ["999.1.1.1:80", null],
+    ["../etc/passwd", null],
+    ["1.2.3.4/../x", null],
+    ["a/b:80", null],
+    ["[unknown]:80", null],
+    ["[::1]:abc", null],
+  ])("last X-Forwarded-For value %j -> %j", (raw, want) => {
+    expect(getClientIp(req({ "x-forwarded-for": `9.9.9.9, ${raw}` }), trusted)).toBe(want);
+    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": raw }), trusted)).toBe(want);
+  });
+});

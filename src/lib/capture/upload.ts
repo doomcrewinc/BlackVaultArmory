@@ -8,7 +8,6 @@ import { detectFileSignature } from "@/lib/server/file-signatures";
 import { describeError, uploadFailureMessage } from "@/lib/photos/errors";
 import { OWNER_COLUMN, findOwnerName } from "@/lib/photos/owner";
 import { addPhoto, normaliseLabel } from "@/lib/photos/store";
-import { normaliseAddress } from "./client-address";
 import { PASS_MAX_UPLOADS, findPass, returnSlot, takeSlot, uploadCountOf, type OpenPass, type PassEndReason } from "./pass";
 import { captureThrottle } from "./throttle";
 
@@ -36,19 +35,13 @@ export type PassFailure = {
   retryAfter?: number;
 };
 
-/** The trusted client address as a bare IP address; anything else is unknown. */
-function clientAddress(request: Request): string | null {
-  const ip = getClientIp(request);
-  return ip === null ? null : normaliseAddress(ip);
-}
-
 /** Throttles wrong tokens by client address, then resolves the pass. */
 export async function resolvePass(
   request: Request,
   rawToken: string,
 ): Promise<{ ok: true; pass: OpenPass } | PassFailure> {
   // Without a trusted address every caller would share one bucket, so no address throttle then.
-  const ip = clientAddress(request);
+  const ip = getClientIp(request);
   const key = ip === null ? null : `ip:${ip}`;
   const gate = key === null ? ({ allowed: true } as const) : captureThrottle.check(key);
   if (!gate.allowed) {
@@ -226,7 +219,7 @@ export async function handleCaptureUpload(request: Request, rawToken: string): P
     kind: "user",
     actorId: pass.createdById,
     actorName: pass.creatorName,
-    actorIp: clientAddress(request),
+    actorIp: getClientIp(request),
   };
   const stored = await storeUpload(pass, actor, bytes, parsed);
   if (stored instanceof NextResponse) return stored;

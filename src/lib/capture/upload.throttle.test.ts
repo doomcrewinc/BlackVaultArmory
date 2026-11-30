@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   findPass: vi.fn(),
-  getClientIp: vi.fn(),
+  forwardedFor: "203.0.113.9" as string | null,
   valid: null as unknown,
 }));
 
@@ -13,7 +13,12 @@ vi.mock("./pass", () => ({
   takeSlot: vi.fn(),
   uploadCountOf: vi.fn(),
 }));
-vi.mock("@/lib/server/client-ip", () => ({ getClientIp: mocks.getClientIp }));
+// The real address rule, with a trusted proxy configured.
+vi.mock("@/lib/server/client-ip", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/server/client-ip")>();
+  const env = { TRUSTED_PROXIES: "10.0.0.0/8" } as unknown as NodeJS.ProcessEnv;
+  return { ...real, getClientIp: (request: Request) => real.getClientIp(request, env) };
+});
 vi.mock("@/lib/documents/store", () => ({ storeDocument: vi.fn() }));
 vi.mock("@/lib/photos/store", () => ({ addPhoto: vi.fn(), normaliseLabel: vi.fn() }));
 vi.mock("@/lib/photos/owner", () => ({ OWNER_COLUMN: {}, findOwnerName: vi.fn() }));
@@ -27,21 +32,21 @@ vi.mock("@/lib/rate-limit", () => ({ enforceRateLimit: vi.fn() }));
 import { captureThrottle } from "./throttle";
 import { resolvePass } from "./upload";
 
-const request = new Request("http://localhost/api/capture/x");
 const GOOD = "A".repeat(32);
 const BAD = "B".repeat(32);
 const OPEN = { ok: true, pass: { id: "p1" } };
 const ENDED = { ok: false, reason: "expired" };
 
 async function status(token: string): Promise<number> {
-  const result = await resolvePass(request, token);
+  const headers: Record<string, string> = mocks.forwardedFor === null ? {} : { "x-forwarded-for": mocks.forwardedFor };
+  const result = await resolvePass(new Request("http://localhost/api/capture/x", { headers }), token);
   return result.ok ? 200 : result.status;
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-04T12:00:00Z"));
-  mocks.getClientIp.mockReturnValue("203.0.113.9");
+  mocks.forwardedFor = "203.0.113.9";
   mocks.findPass.mockImplementation(async (token: string) => (token === GOOD ? mocks.valid : null));
 });
 
@@ -81,15 +86,15 @@ describe("capture wrong-token throttle", () => {
 
   it("throttles an address with a port under the same key as the bare address", async () => {
     mocks.valid = OPEN;
-    mocks.getClientIp.mockReturnValue("203.0.113.9:5678");
+    mocks.forwardedFor = "203.0.113.9:5678";
     for (let i = 0; i < 7; i++) await status(BAD);
-    mocks.getClientIp.mockReturnValue("203.0.113.9");
+    mocks.forwardedFor = "203.0.113.9";
     expect(await status(BAD)).toBe(429);
   });
 
   it("does no throttling when the address is not an IP address", async () => {
     mocks.valid = OPEN;
-    mocks.getClientIp.mockReturnValue("../x");
+    mocks.forwardedFor = "../x";
     const codes = [];
     for (let i = 0; i < 12; i++) codes.push(await status(BAD));
     expect(new Set(codes)).toEqual(new Set([404]));
@@ -97,7 +102,7 @@ describe("capture wrong-token throttle", () => {
 
   it("does no throttling when the address is not known", async () => {
     mocks.valid = OPEN;
-    mocks.getClientIp.mockReturnValue(null);
+    mocks.forwardedFor = null;
     const codes = [];
     for (let i = 0; i < 12; i++) codes.push(await status(BAD));
     expect(new Set(codes)).toEqual(new Set([404]));

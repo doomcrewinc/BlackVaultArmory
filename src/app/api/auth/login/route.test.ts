@@ -182,6 +182,17 @@ describe("POST /api/auth/login", () => {
     fail.mockRestore();
   });
 
+  it.each([
+    ["10.0.0.9:51234", "ip:10.0.0.9"],
+    ["[2001:db8::7]:443", "ip:2001:db8::7"],
+  ])("keys the per-IP throttle on the bare address when the proxy writes %j", async (last, key) => {
+    process.env.TRUSTED_PROXIES = "10.0.0.0/8";
+    const fail = vi.spyOn(loginThrottle, "fail");
+    await POST(req({ username: "xffport12", password: "wrong password here" }, { "x-forwarded-for": `1.2.3.4, ${last}` }));
+    expect(fail.mock.calls.map((c) => c[0])).toEqual(["u:xffport12", key]);
+    fail.mockRestore();
+  });
+
   it("without TRUSTED_PROXIES, X-Forwarded-For is ignored for throttling", async () => {
     const xff = { "x-forwarded-for": "203.0.113.7" };
     for (let i = 0; i < 6; i++) {
