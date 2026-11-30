@@ -39,6 +39,7 @@ const SECURITY_ACTIONS: readonly AuditAction[] = [
   "FILES_ENCRYPTED",
   "CAPTURE_PASS_CREATED",
   "CAPTURE_PASS_CLOSED",
+  "UNUSED_PHOTO_FILES_REMOVED",
 ];
 
 export const ACTION_GROUPS: Readonly<Record<AuditActionGroup, readonly AuditAction[]>> = {

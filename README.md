@@ -833,7 +833,7 @@ everywhere at once.
 Every create, edit and delete of inventory (firearms, accessories, ammo, gear, supplies, kits,
 builds, documents, maintenance and battery logs, range sessions, drills, round-count logs) and
 app settings, plus security events (sign-ins, invites, role changes, enable/disable, password
-resets, the direct-access toggle, backups, restores), is recorded permanently — admin only, from
+resets, the direct-access toggle, backups, restores, removing unused photo files), is recorded permanently — admin only, from
 **Audit log** in the sidebar (`/admin/audit`, next to **Users**) or the **History** section on
 any item's own detail page. Filter by user, action, item type and date, search by item name, and
 export the current filter as CSV.
@@ -917,6 +917,14 @@ Pictures can be JPEG, PNG or WebP, up to **25 MB** each. A picture over **100 me
 rejected (some phones' 108 and 200 megapixel modes are that large; use a lower setting). Receipts
 and other paperwork are still documents, and ammunition, supplies and kits can now have documents
 too. Documents are limited to **20 MB** each.
+
+Photo files can be left on disk after their photo is gone, for example after going back to an older
+version of BlackVault, or when a file could not be deleted with its item. An admin can find them in
+**Settings → Photo storage**: **Check** shows how many photo files no photo points to and how much
+space they take, and **Remove** deletes them after you confirm. Files changed in the last hour are
+never counted or removed, because an upload may still be saving them. Only photo files are looked
+at: documents and other uploads are never touched. Removing is refused while a full backup or
+restore is running, and each removal is recorded in the audit log.
 
 ### Continue on phone
 

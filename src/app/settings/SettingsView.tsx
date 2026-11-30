@@ -9,6 +9,7 @@ import { StatusMessage } from "@/components/shared/StatusMessage";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { FullBackupPanel } from "@/components/settings/FullBackupPanel";
 import { SettingToggleCard } from "@/components/settings/SettingToggleCard";
+import { UnusedPhotoFilesPanel } from "@/components/settings/UnusedPhotoFilesPanel";
 import {
   AdminsOnlyNote,
   DirectAccessPanel,
@@ -692,6 +693,16 @@ export function SettingsView({ isAdmin }: { isAdmin: boolean }) {
                 <StatusMessage tone="error" message={restoreError} />
               )}
             </div>
+          </fieldset>
+        </SectionCard>
+
+        <SectionCard
+          title="Photo storage"
+          actions={isAdmin ? undefined : <AdminsOnlyNote />}
+          description="Find and remove photo files that nothing uses."
+        >
+          <fieldset disabled={!isAdmin} className="min-w-0">
+            <UnusedPhotoFilesPanel isAdmin={isAdmin} />
           </fieldset>
         </SectionCard>
 

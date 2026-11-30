@@ -355,6 +355,17 @@ upload routes; the token reaches them only in the URL path and only its hash is 
 photo whose file is missing (a JSON-only restore) is reported at startup like a missing document
 (`src/lib/files/startup.ts`), never as a startup failure.
 
+The opposite case, a file with no row, is found by `checkUnusedPhotoFiles` and removed by
+`removeUnusedPhotoFiles` (`src/lib/photos/store.ts`), behind the admin route
+`/api/admin/photo-files/unused` (GET counts, POST removes). Only names the store gives files
+(`<32 hex>.<jpg|png|webp>`, `thumbs/<32 hex>.webp`) in the two photo folders are looked at. A file
+is kept when any `Photo` row has its name or id (whatever the owner, or none), when an item's
+`imageUrl` is its URL, or when it changed less than `UNUSED_PHOTO_MIN_AGE_MS` (1 hour) ago. The
+POST finds the files again itself and runs inside `whileNoBackupOrRestore`
+(`src/lib/backup/busy-guard.ts`), which refuses while a full backup or restore runs or a restore
+marker is present, and holds the full-backup lock while it deletes. It records
+`UNUSED_PHOTO_FILES_REMOVED`.
+
 `sharp` is a native module: the standalone image must carry it. `scripts/ci/encryption-key-linux.sh`
 (step 2e) runs it inside the built container and also checks the capture page's headers and layout
 against the running server.
@@ -491,7 +502,7 @@ database connection the transaction is already holding, which deadlocks on SQLit
 - `recordEvent(client, { action, entityType?, entityId?, entityLabel?, changes? })`
   (`src/lib/audit/events.ts`) is the explicit call for security events the extension can't infer
   from a row write: logins/logouts, invites, role changes, enable/disable, reset links, password
-  changes, the direct-access toggle, backups and restores. Pass the open transaction client to
+  changes, the direct-access toggle, backups and restores, removing unused photo files. Pass the open transaction client to
   commit or roll the event back with the change it belongs to; `recordEventBestEffort` is the
   same call but never throws, for call sites whose main work already committed outside a
   transaction (an audit-write failure there must not turn an already-successful action into a

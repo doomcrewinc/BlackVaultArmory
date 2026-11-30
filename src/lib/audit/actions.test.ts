@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AUDIT_ACTIONS } from "./actions";
 
 describe("AUDIT_ACTIONS", () => {
-  it("is the exact 21 action strings", () => {
+  it("is the exact 22 action strings", () => {
     expect(AUDIT_ACTIONS).toEqual([
       "CREATE",
       "UPDATE",
@@ -25,8 +25,9 @@ describe("AUDIT_ACTIONS", () => {
       "FILES_ENCRYPTED",
       "CAPTURE_PASS_CREATED",
       "CAPTURE_PASS_CLOSED",
+      "UNUSED_PHOTO_FILES_REMOVED",
     ]);
-    expect(AUDIT_ACTIONS).toHaveLength(21);
+    expect(AUDIT_ACTIONS).toHaveLength(22);
   });
 
   it("has unique entries", () => {

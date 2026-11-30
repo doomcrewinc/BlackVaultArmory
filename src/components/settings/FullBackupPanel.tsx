@@ -5,6 +5,7 @@ import { Archive } from "lucide-react";
 import { FormField, INPUT_CLASS } from "@/components/shared/FormField";
 import { StandardButton } from "@/components/shared/StandardButton";
 import { StatusMessage } from "@/components/shared/StatusMessage";
+import { formatBytes } from "@/lib/utils";
 
 /** The floor the server enforces (core.mjs's MIN_PASSPHRASE) — checked here for an instant inline error. */
 const MIN_PASSPHRASE_LENGTH = 12;
@@ -27,13 +28,6 @@ export interface FullBackupStatusDto {
   skipped?: Array<{ path: string; reason: string; kind: "vanished" | "unreadable" }>;
   warnings?: string[];
   error?: string;
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
 const PHASE_LABEL = { writing: "Writing the archive", verifying: "Verifying the archive" } as const;

@@ -321,6 +321,18 @@ describe("summarize — encryption events", () => {
   });
 });
 
+describe("summarize — unused photo files", () => {
+  it("UNUSED_PHOTO_FILES_REMOVED counts the files, singular/plural, and any that could not be removed", () => {
+    expect(summarize(event({ action: "UNUSED_PHOTO_FILES_REMOVED", changes: { removed: 3, bytes: 380, failed: 0 } }))).toBe(
+      "Removed 3 unused photo files",
+    );
+    expect(summarize(event({ action: "UNUSED_PHOTO_FILES_REMOVED", changes: { removed: 1, bytes: 10, failed: 2 } }))).toBe(
+      "Removed 1 unused photo file; 2 could not be removed",
+    );
+    expect(summarize(event({ action: "UNUSED_PHOTO_FILES_REMOVED", changes: null }))).toBe("Removed 0 unused photo files");
+  });
+});
+
 describe("summarize — capture passes", () => {
   it("names the item for CAPTURE_PASS_CREATED and CAPTURE_PASS_CLOSED", () => {
     expect(summarize(event({ action: "CAPTURE_PASS_CREATED", entityType: "Firearm", entityLabel: "Glock 19" }))).toBe(

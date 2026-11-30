@@ -705,3 +705,117 @@ describe("SettingsView - full backup panel", () => {
     expect(screen.getByRole("button", { name: /start full backup/i })).toBeDisabled();
   });
 });
+
+describe("SettingsView - unused photo files", () => {
+  const ENDPOINT = "/api/admin/photo-files/unused";
+
+  /** The check (GET) and remove (POST) endpoints, each answering what the test says. */
+  function stubUnused(
+    check: { status: number; body: object } = { status: 200, body: { count: 3, bytes: 3 * 1024 * 1024 } },
+    remove: { status: number; body: object } = { status: 200, body: { removed: 3, bytes: 3 * 1024 * 1024, failed: 0 } },
+  ) {
+    const calls: Array<{ method: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url !== ENDPOINT) throw new Error(`unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+        const method = init?.method ?? "GET";
+        calls.push({ method, body: init?.body });
+        const r = method === "POST" ? remove : check;
+        return { ok: r.status < 300, status: r.status, json: async () => r.body } as Response;
+      }),
+    );
+    return { gets: () => calls.filter((c) => c.method === "GET"), posts: () => calls.filter((c) => c.method === "POST") };
+  }
+
+  async function renderPanel(isAdmin = true) {
+    const { UnusedPhotoFilesPanel } = await import("@/components/settings/UnusedPhotoFilesPanel");
+    render(<UnusedPhotoFilesPanel isAdmin={isAdmin} />);
+  }
+
+  async function checkThenConfirm() {
+    fireEvent.click(screen.getByRole("button", { name: /^check$/i }));
+    await waitFor(() => screen.getByRole("button", { name: /^remove$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^remove$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /yes, remove/i }));
+  }
+
+  it("is rendered inside the Settings page, read-only for a plain user", async () => {
+    stubFetch({ allowed: true, source: "setting" });
+    await renderLoaded(false);
+    expect(screen.getByTestId("unused-photo-files-panel")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^check$/i })).toBeDisabled();
+  });
+
+  it("is usable for an admin on the Settings page", async () => {
+    stubFetch({ allowed: true, source: "setting" });
+    await renderLoaded(true);
+    expect(screen.getByRole("button", { name: /^check$/i })).not.toBeDisabled();
+  });
+
+  it("checks nothing until Check is pressed", async () => {
+    const stub = stubUnused();
+    await renderPanel();
+    expect(stub.gets()).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /^remove$/i })).toBeNull();
+  });
+
+  it("shows the count and size, confirms, removes, then shows what was removed", async () => {
+    const stub = stubUnused();
+    await renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: /^check$/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("unused-photo-files-found")).toHaveTextContent("3 photo files that no photo points to, 3.0 MiB in all."),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^remove$/i }));
+    expect(screen.getByTestId("unused-photo-files-confirm")).toHaveTextContent("This cannot be undone.");
+    expect(stub.posts()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /yes, remove/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("unused-photo-files-result")).toHaveTextContent("Removed 3 photo files, 3.0 MiB freed."),
+    );
+    expect(stub.posts()).toHaveLength(1);
+    expect(stub.posts()[0].body).toBeUndefined();
+    expect(screen.queryByRole("button", { name: /^remove$/i })).toBeNull();
+  });
+
+  it("cancelling the confirmation removes nothing", async () => {
+    const stub = stubUnused();
+    await renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /^check$/i }));
+    await waitFor(() => screen.getByRole("button", { name: /^remove$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^remove$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    expect(screen.queryByTestId("unused-photo-files-confirm")).toBeNull();
+    expect(stub.posts()).toHaveLength(0);
+  });
+
+  it("says so when there is nothing to remove, with no Remove button", async () => {
+    stubUnused({ status: 200, body: { count: 0, bytes: 0 } });
+    await renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /^check$/i }));
+    await waitFor(() => expect(screen.getByTestId("unused-photo-files-found")).toHaveTextContent("No unused photo files."));
+    expect(screen.queryByRole("button", { name: /^remove$/i })).toBeNull();
+  });
+
+  it("shows the server's message when removal is refused", async () => {
+    stubUnused(undefined, { status: 409, body: { error: "A full backup or restore is running. Try again when it has finished." } });
+    await renderPanel();
+    await checkThenConfirm();
+    await waitFor(() => expect(screen.getByText(/backup or restore is running/i)).toBeTruthy());
+    expect(screen.queryByTestId("unused-photo-files-result")).toBeNull();
+  });
+
+  it("says how many files could not be removed", async () => {
+    stubUnused(undefined, { status: 200, body: { removed: 1, bytes: 512, failed: 2 } });
+    await renderPanel();
+    await checkThenConfirm();
+    await waitFor(() =>
+      expect(screen.getByTestId("unused-photo-files-result")).toHaveTextContent("Removed 1 photo file, 512 B freed."),
+    );
+    expect(screen.getByText(/2 photo files could not be removed/)).toBeTruthy();
+  });
+});

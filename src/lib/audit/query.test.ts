@@ -242,6 +242,7 @@ describe("ACTION_GROUPS", () => {
       "FILES_ENCRYPTED",
       "CAPTURE_PASS_CREATED",
       "CAPTURE_PASS_CLOSED",
+      "UNUSED_PHOTO_FILES_REMOVED",
     ]);
   });
 
