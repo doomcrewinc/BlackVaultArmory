@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/auth";
 import { recordEventBestEffort } from "@/lib/audit/events";
 import { restoreBackupRecords } from "@/lib/backup/restore-core";
+import { BackupOrRestoreBusyError, whileNoBackupOrRestore } from "@/lib/backup/busy-guard";
 import { openBackup, SealError } from "@/lib/encryption/core.mjs";
 
 /**
@@ -87,8 +88,19 @@ export async function POST(request: NextRequest) {
   }
 
   // Validation, normalisation and the one replace transaction are shared with
-  // the full restore (restore.sh): src/lib/backup/restore-core.ts.
-  const restored = await restoreBackupRecords(body);
+  // the full restore (restore.sh): src/lib/backup/restore-core.ts. It runs
+  // holding the full-backup lock, so a full backup, a full restore, the
+  // document purge and the unused-photo removal cannot run beside it: each of
+  // those reads or deletes rows and files this replaces.
+  let restored: Awaited<ReturnType<typeof restoreBackupRecords>>;
+  try {
+    restored = await whileNoBackupOrRestore(() => restoreBackupRecords(body));
+  } catch (error) {
+    if (error instanceof BackupOrRestoreBusyError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+    throw error;
+  }
   if (!restored.ok) {
     return NextResponse.json({ error: restored.error }, { status: restored.status });
   }

@@ -52,7 +52,7 @@ export async function whileNoBackupOrRestore<T>(
   const dir = opts.dir ?? DEFAULT_FULL_BACKUP_DIR;
   if (getFullBackupStatus().state === "running") throw new BackupOrRestoreBusyError(BUSY_MESSAGE);
   if (await hasRestoreMarker(uploadsRoot(opts.env))) {
-    throw new BackupOrRestoreBusyError("A restore did not finish cleanly. Finish or undo it before removing files.");
+    throw new BackupOrRestoreBusyError("A restore did not finish cleanly. Finish or undo it first.");
   }
 
   let lock: FullBackupLock | null = null;
