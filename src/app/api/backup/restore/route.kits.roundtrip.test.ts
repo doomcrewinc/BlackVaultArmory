@@ -270,7 +270,7 @@ describe("backup -> restore round trip for kits", () => {
   it("restores a pre-kits backup file, which has neither kits nor kitItems", async () => {
     // The state the previous test left: a populated database. A backup file
     // written before this branch has no `kits` and no `kitItems` key at all,
-    // and Task 1 deliberately left both out of V1_0_MODEL_NAMES so that file
+    // and both are deliberately left out of V1_0_MODEL_NAMES so that file
     // is still valid.
     const { data: backup } = await backupNow();
     const preKits = { meta: { version: "1.0" }, ...backup } as Record<string, unknown>;

@@ -10,7 +10,7 @@ import { encodeForStorage, withEncryption } from "../encryption/extension";
 /**
  * P4 (global-constraints.md plan note): "scripts/migrate-sqlite-to-postgres.ts
  * copies rows raw. Ciphertext and fingerprints copy unchanged and stay valid,
- * because the AAD is model plus field, not provider. Task 8 adds a test."
+ * because the AAD is model plus field, not provider."
  *
  * The migrator (src/lib/db/sqlite-to-postgres.ts, wrapped by
  * scripts/migrate-sqlite-to-postgres.ts) pages through each source model and
@@ -32,7 +32,7 @@ import { encodeForStorage, withEncryption } from "../encryption/extension";
  * AAD (`<Model>.<field>`, fields.ts `aadFor`) really is provider-independent
  * as the plan note assumes.
  *
- * Fix round 1 (I6): the original version of this test seeded a Firearm
+ * An earlier version of this test seeded a Firearm
  * without the required `acquisitionDate`, which `PrismaClientValidationError`
  * at `beforeAll` — hidden by `any`-typed client variables. The clients below
  * are typed as the real `PrismaClient` (SQLite's generated client is
@@ -117,7 +117,7 @@ describe.skipIf(!PG_URL)("P4: migrate-sqlite-to-postgres copies ciphertext and f
     // ciphertext + hex fingerprint) — the same shape the app's encryption
     // extension would have written, bypassing it entirely since this test
     // wants exact control over the stored bytes it later diffs. Firearm's
-    // acquisitionDate is required (fix round 1, I6).
+    // acquisitionDate is required.
     await sqlite.firearm.create({
       data: {
         id: "p4-firearm-1",
@@ -167,7 +167,7 @@ describe.skipIf(!PG_URL)("P4: migrate-sqlite-to-postgres copies ciphertext and f
     // generated PrismaClient type, so its $transaction generic signature
     // does not line up with Prisma's own. Every seed/read call above and
     // below keeps the real PrismaClient type, which is what makes a missing
-    // required field (fix round 1, I6) a typecheck error.
+    // required field a typecheck error.
     const code = await migrateSqliteToPostgres({
       source: sqlite as unknown as DbClient,
       connectTarget: () => postgres as unknown as DbClient,

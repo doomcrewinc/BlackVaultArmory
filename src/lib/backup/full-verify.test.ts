@@ -152,7 +152,7 @@ describe("verifyFullBackup", () => {
     await expect(verifyFullBackup(await seal(entries), PASS)).rejects.toThrow(/unexpected entry.*notes\.txt/i);
   });
 
-  // Ruling R26: the restore refuses these names, so an archive holding one must not verify —
+  // The restore refuses these names, so an archive holding one must not verify —
   // even when its manifest lists the file with the right size and checksum.
   it.each([
     ["a control character in a name", [["files/images/a\u0007b.jpg", A]]],
@@ -161,7 +161,7 @@ describe("verifyFullBackup", () => {
     ["a file where another entry needs a folder", [["files/images/a", A], ["files/images/a/b.jpg", A]]],
     ["a hidden folder", [["files/images/.pre-restore-20260101-000000/x.jpg", A]]],
     ["a rotation work file", [["files/documents/x.pdf.rot", A]]],
-  ] as Array<[string, Array<[string, Buffer]>]>)("R26: an archive holding %s is rejected, although its manifest matches", async (_name, files) => {
+  ] as Array<[string, Array<[string, Buffer]>]>)("an archive holding %s is rejected, although its manifest matches", async (_name, files) => {
     const m = manifest({ files: files.map(([p, b]) => ({ path: p, size: b.length, sha256: sha(b) })) });
     const file = await seal([["db.json", json(DB)], ...files, ["manifest.json", json(m)]]);
     const failure = await verifyFullBackup(file, PASS).then(() => null, (e: unknown) => e);

@@ -1,5 +1,5 @@
 /**
- * Static checks of the field-encryption key wiring (Task 7, carry I3) that
+ * Static checks of the field-encryption key wiring that
  * need no Docker: the compose files mount the host's secrets/ folder
  * read-only and give /run/secrets a tmpfs, the image's entrypoint copies only
  * the two key files and drops to nextjs, and the key never enters the build
@@ -52,7 +52,7 @@ describe.each(["docker-compose.yml", "docker-compose.dev.yml"])("%s", (file) => 
     expect(app).toContain("- BLACKVAULT_ENCRYPTION_KEY=${BLACKVAULT_ENCRYPTION_KEY:-}");
   });
 
-  it("Task 4: passes BLACKVAULT_UPLOADS_SNAPSHOT through, empty by default", () => {
+  it("passes BLACKVAULT_UPLOADS_SNAPSHOT through, empty by default", () => {
     expect(app).toContain("- BLACKVAULT_UPLOADS_SNAPSHOT=${BLACKVAULT_UPLOADS_SNAPSHOT:-}");
   });
 
@@ -67,7 +67,7 @@ describe("docker-compose.yml", () => {
     expect(serviceBlock(read("docker-compose.yml"), "blackvault")).toContain("- VAULT_ENCRYPTION_KEY=${VAULT_ENCRYPTION_KEY:-}");
   });
 
-  it("tells the app the host folder behind /app/data, for the snapshot log line (M14)", () => {
+  it("tells the app the host folder behind /app/data, for the snapshot log line", () => {
     const app = serviceBlock(read("docker-compose.yml"), "blackvault");
     expect(app).toContain("- BLACKVAULT_HOST_DB_DIR=${DATA_DIR:-./data}/db");
     expect(app).toContain("- ${DATA_DIR:-./data}/db:/app/data");
@@ -79,13 +79,13 @@ describe("docker-compose.yml", () => {
     expect(dev).toContain("- blackvault-dev-data:/app/data");
   });
 
-  it("Task 4: tells the app the host folder behind /app/uploads, for the snapshot-skip log line", () => {
+  it("tells the app the host folder behind /app/uploads, for the snapshot-skip log line", () => {
     const app = serviceBlock(read("docker-compose.yml"), "blackvault");
     expect(app).toContain("- BLACKVAULT_HOST_UPLOADS_DIR=${DATA_DIR:-./data}/uploads");
     expect(app).toContain("- ${DATA_DIR:-./data}/uploads:/app/uploads");
   });
 
-  it("Task 4: docker-compose.dev.yml also sets BLACKVAULT_HOST_UPLOADS_DIR (its /app/uploads is a named volume)", () => {
+  it("docker-compose.dev.yml also sets BLACKVAULT_HOST_UPLOADS_DIR (its /app/uploads is a named volume)", () => {
     const dev = serviceBlock(read("docker-compose.dev.yml"), "blackvault");
     expect(dev).toContain("- BLACKVAULT_HOST_UPLOADS_DIR=volume blackvault-dev-uploads");
     expect(dev).toContain("- blackvault-dev-uploads:/app/uploads");
@@ -123,7 +123,7 @@ describe("scripts/docker-entrypoint.sh", () => {
     expect(script.trimEnd().split("\n").pop()).toBe('exec su-exec nextjs:nodejs "$@"');
   });
 
-  it("refuses a key file that is a symbolic link, before copying anything (M9)", () => {
+  it("refuses a key file that is a symbolic link, before copying anything", () => {
     const loop = script.slice(script.indexOf("for name in"));
     expect(loop.indexOf('[ -L "$SRC/$name" ]')).toBeGreaterThan(-1);
     expect(loop.indexOf('[ -L "$SRC/$name" ]')).toBeLessThan(loop.indexOf("cat "));

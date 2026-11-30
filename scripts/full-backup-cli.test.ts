@@ -12,7 +12,7 @@
  *
  * RUN_SLOW_TESTS=1 adds the memory test: a child process running ONLY the
  * backup engine over 2 GiB of uploads must peak under 300 MB RSS on Linux
- * (512 MB on other platforms — ruling R8).
+ * (512 MB on other platforms).
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -106,7 +106,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     expect(fs.readFileSync(path.join(backups, file)).includes(Buffer.from("cli image bytes"))).toBe(false);
   });
 
-  it("R26: a file whose name a restore would refuse is left out with a WARNING (shown without the control character) and counted; exit 0, and the backup verifies", async () => {
+  it("a file whose name a restore would refuse is left out with a WARNING (shown without the control character) and counted; exit 0, and the backup verifies", async () => {
     const odd = path.join(tmp, "uploads-odd-names");
     fs.mkdirSync(path.join(odd, "images"), { recursive: true });
     await writeEncryptedFile(path.join(odd, "images", "good.jpg"), IMG);
@@ -123,7 +123,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     expect(cli(["--dir", backups, "--verify", m![1]]).status).toBe(0);
   });
 
-  it("M4: a file whose name is too long for the archive format is left out with a WARNING and counted, instead of failing the whole backup; --keep then deletes nothing (R36)", async () => {
+  it("a file whose name is too long for the archive format is left out with a WARNING and counted, instead of failing the whole backup; --keep then deletes nothing", async () => {
     const long = path.join(tmp, "uploads-long-name");
     const longName = `${"n".repeat(116)}.jpg`; // 120 bytes: over ustar's 100-byte name field
     fs.mkdirSync(path.join(long, "images"), { recursive: true });
@@ -144,7 +144,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     expect(cli(["--dir", backups, "--verify", m![1]]).status).toBe(0);
   });
 
-  it("R9: an unreadable file is skipped with a WARNING line per file and a final count on stderr; exit 0, and the backup verifies", async () => {
+  it("an unreadable file is skipped with a WARNING line per file and a final count on stderr; exit 0, and the backup verifies", async () => {
     const dirty = path.join(tmp, "uploads-dirty");
     fs.mkdirSync(path.join(dirty, "images"), { recursive: true });
     await writeEncryptedFile(path.join(dirty, "images", "good.jpg"), IMG);
@@ -224,7 +224,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     expect(JSON.parse(fs.readFileSync(lock, "utf8")).token).toBe("holder");
   });
 
-  it("R10: a lock from ANOTHER host with a fresh heartbeat → exit 2; once its heartbeat is over 5 minutes old it is reclaimed and the backup runs", () => {
+  it("a lock from ANOTHER host with a fresh heartbeat → exit 2; once its heartbeat is over 5 minutes old it is reclaimed and the backup runs", () => {
     const lock = path.join(backups, ".full-backup.lock");
     // pid 1 exists in every container and on this machine: a pid check alone would call this live forever.
     fs.writeFileSync(lock, JSON.stringify({ pid: 1, startedAt: new Date().toISOString(), hostname: "another-container", token: "theirs" }));
@@ -331,7 +331,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     });
   });
 
-  it("fix round 1: a folder-fsync failure after the rename → exit 0, the OK line, the .bvb in place, and one WARNING line on stderr", () => {
+  it("a folder-fsync failure after the rename → exit 0, the OK line, the .bvb in place, and one WARNING line on stderr", () => {
     // Preloaded into the child: opening the backup FOLDER read-only (the folder fsync) fails with EIO.
     const preload = path.join(tmp, `dir-fsync-eio-${seq}.cjs`);
     fs.writeFileSync(
@@ -396,7 +396,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     expect(fs.readdirSync(backups)).toEqual([]);
   });
 
-  describe("R37: the passphrase file's encoding (one shared reader for backup, --verify and restore)", () => {
+  describe("the passphrase file's encoding (one shared reader for backup, --verify and restore)", () => {
     const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
     it("a file with a UTF-8 BOM seals a backup that opens with the passphrase TYPED (no BOM), and the reverse", () => {
@@ -442,7 +442,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
     });
   });
 
-  describe("--keep (ruling R18: pruning runs here, in the same invocation as the backup)", () => {
+  describe("--keep (pruning runs here, in the same invocation as the backup)", () => {
     const backupFiles = () => fs.readdirSync(backups).filter((n) => /^blackvault-full-\d{8}-\d{6}\.bvb$/.test(n)).sort();
     /** Makes `n` good backups with the bare CLI (no --keep) and returns their names, oldest first. */
     function seed(n: number): string[] {
@@ -498,7 +498,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
       old.forEach((f, i) => expect(fs.readFileSync(path.join(backups, f)).equals(before[i])).toBe(true));
     });
 
-    describe("R36: a backup that left out an unreadable file is incomplete, so --keep deletes nothing", () => {
+    describe("a backup that left out an unreadable file is incomplete, so --keep deletes nothing", () => {
       const KEPT_WARNING = "WARNING: old backups were kept because this backup is incomplete";
       /** An uploads root with `good` readable images and `bad` damaged ones (real files, really undecryptable). */
       async function uploadsWith(name: string, good: number, bad: number): Promise<string> {

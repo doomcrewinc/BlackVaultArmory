@@ -30,7 +30,7 @@ const ctx = vi.hoisted(() => {
     process.env.DB_PROVIDER = "sqlite";
     process.env.DATABASE_URL = `file:${dir}/t.db?connection_limit=1`;
   }
-  // Spec 3b Task 5: every run gets its own scratch uploads root (IMAGE_UPLOAD_DIR), so the
+  // Every run gets its own scratch uploads root (IMAGE_UPLOAD_DIR), so the
   // script never sees the repo's own uploads/ folder.
   return { pg, dir, file: `${dir}/t.db`, uploads: `${dir}/uploads` };
 });
@@ -65,7 +65,7 @@ describe("scripts/rotate-encryption-key.mjs's ENCRYPTED_FIELDS mirror", () => {
   });
 });
 
-// Spec 3b Task 5: the script is plain .mjs and cannot import src/lib/files/storage.ts, so it
+// The script is plain .mjs and cannot import src/lib/files/storage.ts, so it
 // mirrors uploadsRoot(); this keeps the two from drifting (same rule as ENCRYPTED_FIELDS above).
 describe("scripts/rotate-encryption-key.mjs's uploadsRoot mirror", () => {
   it.each([
@@ -110,7 +110,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     });
   }
 
-  /** Runs the script under `node --require <preloadPath>` — the injection mechanism fix round 1's C1 test needs. */
+  /** Runs the script under `node --require <preloadPath>` — the injection mechanism the probe-mode and post-commit tests need. */
   function runScriptWithPreload(args: string[], preloadPath: string) {
     return spawnSync("node", ["--require", preloadPath, "scripts/rotate-encryption-key.mjs", ...args], {
       cwd: process.cwd(),
@@ -149,7 +149,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
   /**
    * Seeds one Firearm (full NFA paperwork), one bare Firearm (serial only), one Accessory, one Gear, and the key
    * check — all under `keys`. `updatedAt`, when given, is written explicitly on every rotated-model row (Prisma
-   * honours an explicit value over its own `@updatedAt` auto-set), for the I4 "rotation preserves updatedAt" test.
+   * honours an explicit value over its own `@updatedAt` auto-set), for the "rotation preserves updatedAt" test.
    */
   async function seed(keys: FieldKeysLike, updatedAt?: Date) {
     const stamp = updatedAt ? { updatedAt } : {};
@@ -336,7 +336,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     const newKeyFile = keyFile("new-2", newHex);
     const result = runScript(["--old-key-file", wrongKeyFile, "--new-key-file", newKeyFile]);
 
-    expect(result.status).toBe(3); // F5: refused before any transaction, distinct from a failed rotation (1)
+    expect(result.status).toBe(3); // refused before any transaction, distinct from a failed rotation (1)
     expect(result.stderr).toMatch(/does not match this database's encryption key check/);
     expect(result.stdout).toBe("");
     expect(await rawSnapshot()).toBe(before);
@@ -431,9 +431,9 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     expect(result.stderr).toMatch(/64 hex characters/);
   });
 
-  // ── fix round 1 ────────────────────────────────────────────────
+  // ── hardening ────────────────────────────────────────────────
 
-  it("I4: preserves updatedAt on every rotated row", async () => {
+  it("preserves updatedAt on every rotated row", async () => {
     const oldHex = generateKeyHex();
     const newHex = generateKeyHex();
     const oldKeys = keysFromHex(oldHex);
@@ -456,7 +456,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     }
   }, 60_000);
 
-  it("M4: a failure mid-rotation names the model, id and field", async () => {
+  it("a failure mid-rotation names the model, id and field", async () => {
     const oldHex = generateKeyHex();
     const newHex = generateKeyHex();
     const thirdHex = generateKeyHex();
@@ -474,7 +474,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     expect(result.stderr).toContain("Cannot rotate Accessory.nfaControlNumber for id a-nfa");
   }, 60_000);
 
-  // ── C1: probe mode ───────────────────────────────────────────────
+  // ── probe mode ───────────────────────────────────────────────
 
   it("--probe reports OLD before rotation and NEW after, exiting 0 both times", async () => {
     const oldHex = generateKeyHex();
@@ -518,7 +518,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     expect(result.stderr).toMatch(/cannot determine which key/);
   });
 
-  // ── final review F1: post-rotation compaction ────────────────────
+  // ── post-rotation compaction ────────────────────
 
   const VACUUM_THROWS_PRELOAD = path.join(process.cwd(), "scripts", "rotate-encryption-key.vacuum-throws.preload.cjs");
   const pendingFlag = async () =>
@@ -540,7 +540,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
 
   const fileHolds = (needle: string) => !ctx.pg && readFileSync(ctx.file).includes(Buffer.from(needle));
 
-  it("F1: after a committed rotation the database is compacted — no OLD-key envelope left in the SQLite file — and the marker is cleared", async () => {
+  it("after a committed rotation the database is compacted — no OLD-key envelope left in the SQLite file — and the marker is cleared", async () => {
     const oldHex = generateKeyHex();
     const newHex = generateKeyHex();
     const oldKeys = keysFromHex(oldHex);
@@ -561,7 +561,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     }
   }, 60_000);
 
-  it("F1: a failed post-rotation compaction is a warning: exit 0, rotation committed, marker left set for the app's next start", async () => {
+  it("a failed post-rotation compaction is a warning: exit 0, rotation committed, marker left set for the app's next start", async () => {
     const oldHex = generateKeyHex();
     const newHex = generateKeyHex();
     const oldKeys = keysFromHex(oldHex);
@@ -584,9 +584,9 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     if (!ctx.pg) expect(fileHolds(`bv2:${oldKeys.id}:`)).toBe(true); // the residue the next start removes
   }, 60_000);
 
-  // ── C1: the reviewer's post-commit injection ─────────────────────
+  // ── post-commit injection ─────────────────────
 
-  it("C1: exits 0 when $disconnect throws AFTER the transaction has committed — the rotation already succeeded", async () => {
+  it("exits 0 when $disconnect throws AFTER the transaction has committed — the rotation already succeeded", async () => {
     const oldHex = generateKeyHex();
     const newHex = generateKeyHex();
     const oldKeys = keysFromHex(oldHex);
@@ -621,14 +621,14 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     expect(probe.status).toBe(0);
     expect(firstLine(probe.stdout)).toBe("NEW");
   }, 60_000);
-  // ── spec 3b Task 5: uploaded files ───────────────────────────────
+  // ── uploaded files ───────────────────────────────
 
   const CRASH_BEFORE_FINALISE_PRELOAD = path.join(process.cwd(), "scripts", "rotate-encryption-key.crash-before-finalise.preload.cjs");
   const ENOSPC_ROT_PRELOAD = path.join(process.cwd(), "scripts", "rotate-encryption-key.enospc-rot.preload.cjs");
 
   /**
    * Uploaded files exactly as the app stores them: BVF1 under `keys`, AAD bound to the basename.
-   * The image name has a cuid-style `-` (Review Focus 4). Returns relative path → plaintext.
+   * The image name has a cuid-style `-`. Returns relative path → plaintext.
    */
   const UPLOADED: Record<string, Buffer> = {
     "images/firearm_cm1abc-xyz_1700000000000.jpg": Buffer.from("\xff\xd8\xff\xe0 fake jpeg bytes ".repeat(200), "latin1"),
@@ -828,7 +828,7 @@ describe(`scripts/rotate-encryption-key.mjs against real ${ctx.pg ? "PostgreSQL"
     expect(uploadsSnapshot()).toEqual(filesBefore);
   }, 60_000);
 
-  it("files (Review Focus 5): disk full while writing a .rot leaves every original intact, cleans up the partial file and every staged .rot, and the run fails before the commit", async () => {
+  it("files: disk full while writing a .rot leaves every original intact, cleans up the partial file and every staged .rot, and the run fails before the commit", async () => {
     const oldHex = generateKeyHex();
     const newHex = generateKeyHex();
     const oldKeys = keysFromHex(oldHex);

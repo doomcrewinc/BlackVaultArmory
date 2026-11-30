@@ -59,7 +59,7 @@ afterEach(() => {
   Object.defineProperty(window, "isSecureContext", { value: undefined, configurable: true });
 });
 
-/** jsdom doesn't implement isSecureContext (always undefined); stub it directly to test the M5 signal. */
+/** jsdom doesn't implement isSecureContext (always undefined); stub it directly to test the plain-HTTP signal. */
 function stubSecureContext(value: boolean) {
   Object.defineProperty(window, "isSecureContext", { value, configurable: true });
 }
@@ -200,7 +200,7 @@ describe("SettingsView — admin-only sections", () => {
   });
 });
 
-describe("SettingsView — plain-HTTP warning (review M5)", () => {
+describe("SettingsView — plain-HTTP warning", () => {
   it("shows the warning when the page is not a secure context", async () => {
     stubSecureContext(false);
     stubFetch({ allowed: true, source: "setting" });
@@ -344,7 +344,7 @@ describe("SettingsView — restore", () => {
 
     await waitFor(() => expect(document.getElementById("restorePassphrase")).toBeTruthy());
     expect(screen.queryByText(/not encrypted/i)).toBeNull();
-    // Review M4: never "current-password" — that invites a password manager
+    // Never "current-password" — that invites a password manager
     // to offer the admin's own LOGIN password here. Browsers ignore a bare
     // autocomplete="off" on password fields, so it needs a distinctive name too.
     expect(document.getElementById("restorePassphrase")).toHaveAttribute("autocomplete", "off");
@@ -414,7 +414,7 @@ describe("SettingsView — restore", () => {
 });
 
 describe("SettingsView — sealed backup creation", () => {
-  it("keeps the backup-creation fields as new-password (review M4 only changes the restore field)", async () => {
+  it("keeps the backup-creation fields as new-password (only the restore field differs)", async () => {
     stubFetch({ allowed: true, source: "setting" });
     await renderLoaded(true);
     expect(document.getElementById("backupPassphrase")).toHaveAttribute("autocomplete", "new-password");

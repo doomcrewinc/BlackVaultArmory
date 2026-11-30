@@ -73,7 +73,7 @@ describe("getSupplySectionItems", () => {
   });
 
   it("resolves expiry against the SETTINGS timezone's today, not the raw instant", async () => {
-    // The regression this phase spent a fix round preventing: a caller
+    // The regression guarded against here: a caller
     // handing `new Date()` straight to expiryStatus. That caller returns
     // "expired" here, so this test fails if the helper is ever bypassed.
     vi.useFakeTimers();

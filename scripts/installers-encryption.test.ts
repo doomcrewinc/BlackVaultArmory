@@ -1,6 +1,6 @@
 /**
- * install.sh / update.sh / scripts/db-snapshot.sh and field encryption
- * (Task 7): the key file, the pre-upgrade snapshot, and the first upgrade
+ * install.sh / update.sh / scripts/db-snapshot.sh and field encryption:
+ * the key file, the pre-upgrade snapshot, and the first upgrade
  * INTO this version, which runs the OLD update.sh (it git-pulls itself; see
  * the memory note "old script runs on upgrade").
  *
@@ -189,7 +189,7 @@ const indexOfCall = (c: string, prefix: string) => callLines(c).findIndex((l) =>
 /**
  * Seeds data/uploads with two regular files (one nested, matching the real
  * documents/ subfolder) and, unless skipLink, a symlink to one of them —
- * which Task 4's uploads snapshot must never follow and never copy.
+ * which the uploads snapshot must never follow and never copy.
  */
 function seedUploads(dir: string, { skipLink = false }: { skipLink?: boolean } = {}) {
   const uploads = path.join(dir, "data/uploads");
@@ -460,8 +460,8 @@ describe("update.sh (no git checkout)", () => {
     expect(again.out).toContain("existing, unchanged");
   });
 
-  // ── final review N1: the documented env-var key ──
-  it("N1: BLACKVAULT_ENCRYPTION_KEY in .env → no key file is created (a second key would be KEY_CONFLICT), and the update completes", () => {
+  // ── the documented env-var key ──
+  it("BLACKVAULT_ENCRYPTION_KEY in .env → no key file is created (a second key would be KEY_CONFLICT), and the update completes", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     sqliteInstall(dir);
@@ -773,7 +773,7 @@ describe("update.sh (no git checkout)", () => {
     expect(p.calls).not.toContain("compose stop");
   });
 
-  it("N1: BLACKVAULT_ENCRYPTION_KEY exported in the shell → no key file either", () => {
+  it("BLACKVAULT_ENCRYPTION_KEY exported in the shell → no key file either", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     sqliteInstall(dir);
@@ -783,7 +783,7 @@ describe("update.sh (no git checkout)", () => {
     expect(fs.existsSync(path.join(dir, KEY_FILE))).toBe(false);
   });
 
-  it("N1: an EMPTY BLACKVAULT_ENCRYPTION_KEY= line in .env does not count: the key file is created", () => {
+  it("an EMPTY BLACKVAULT_ENCRYPTION_KEY= line in .env does not count: the key file is created", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     sqliteInstall(dir);
@@ -930,7 +930,7 @@ describe("update.sh (no git checkout)", () => {
   });
 });
 
-describe("scripts/db-snapshot.sh on its own (the rotate-key.sh contract, R4)", () => {
+describe("scripts/db-snapshot.sh on its own (the rotate-key.sh contract)", () => {
   it("exits non-zero when the app cannot be stopped, and writes nothing", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
@@ -966,9 +966,9 @@ describe("scripts/db-snapshot.sh on its own (the rotate-key.sh contract, R4)", (
   });
 });
 
-// ─── Task 4: the update scripts snapshot the uploads folder too ─────────
+// ─── the update scripts snapshot the uploads folder too ─────────
 
-describe("update.sh — uploads snapshot (Task 4)", () => {
+describe("update.sh — uploads snapshot", () => {
   it("copies a seeded uploads tree byte-for-byte, dirs 700 / files 600, skips the symlink, and the marker reaches the container environment via the next `up`", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
@@ -1014,7 +1014,7 @@ describe("update.sh — uploads snapshot (Task 4)", () => {
     expect(r.calls).not.toMatch(/compose (build|pull)/);
   });
 
-  it("skips the app's .pre-encryption-* folders and every *.tmp / *.rot file (M5)", () => {
+  it("skips the app's .pre-encryption-* folders and every *.tmp / *.rot file", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     sqliteInstall(dir);
@@ -1071,7 +1071,7 @@ describe("update.sh — uploads snapshot (Task 4)", () => {
     expect(r.calls).toContain("uploads_marker=[]");
   });
 
-  // Final review FIX 5: a value inherited from the caller's shell never reaches compose.
+  // A value inherited from the caller's shell never reaches compose.
   it("update.sh: an exported BLACKVAULT_UPLOADS_SNAPSHOT is cleared; with no uploads snapshot `up` gets an empty marker", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
@@ -1123,7 +1123,7 @@ describe("update.sh — uploads snapshot (Task 4)", () => {
       expect(r.out).toContain("ERROR: database snapshot failed");
       expect(r.out).toContain("ERROR: could not snapshot the uploads folder");
       expect(r.out).toContain("could not snapshot the uploads folder");
-      // Final review FIX 6: the hint also names the PostgreSQL upload-during-copy case.
+      // The hint also names the PostgreSQL upload-during-copy case.
       expect(r.out).toContain("on PostgreSQL, a file uploaded during the copy also causes this: run the update again");
       expect(r.calls).not.toContain("AT-APP-START");
       expect(callLines(r.calls)).not.toContain("compose up -d");
@@ -1150,7 +1150,7 @@ describe("update.sh — uploads snapshot (Task 4)", () => {
   });
 });
 
-// ─── rotate-key.sh (final review F5) ────────────────────────────────────
+// ─── rotate-key.sh ────────────────────────────────────
 
 describe("rotate-key.sh, with the rotation CLI stubbed", () => {
   const OLD_KEY = "ab".repeat(32);
@@ -1234,7 +1234,7 @@ describe("rotate-key.sh, with the rotation CLI stubbed", () => {
   it.each([
     ["in .env", { file: true, env: {} as Record<string, string> }, "from .env"],
     ["exported in the shell", { file: false, env: { BLACKVAULT_ENCRYPTION_KEY: "cd".repeat(32) } }, "from the shell environment"],
-  ])("N1: a key held in BLACKVAULT_ENCRYPTION_KEY (%s) is refused up front: rotation works on the key file", (_l, how, source) => {
+  ])("a key held in BLACKVAULT_ENCRYPTION_KEY (%s) is refused up front: rotation works on the key file", (_l, how, source) => {
     const dir = path.join(tmp, "app");
     rotateInstall(dir);
     if (how.file) fs.appendFileSync(path.join(dir, ".env"), `BLACKVAULT_ENCRYPTION_KEY=${"cd".repeat(32)}\n`);
@@ -1276,7 +1276,7 @@ describe("rotate-key.sh, with the rotation CLI stubbed", () => {
     expect(r.out).not.toContain("Key rotation works on");
   });
 
-  // Spec 3b Task 5: the probe prints a SECOND line, `FILES old=<n> new=<n> rot=<n>`. The wrapper must
+  // The probe prints a SECOND line, `FILES old=<n> new=<n> rot=<n>`. The wrapper must
   // read only the first line as the answer (it used to strip ALL whitespace from the whole output, which
   // turned "NEW\nFILES ..." into "NEWFILES..." and the ambiguous branch).
   it("spec 3b: exit 1 and the two-line probe answers NEW: the first line decides, the swap completes, and the staged .rot files are reported as finished by the app's startup", () => {
@@ -1344,7 +1344,7 @@ function git(cwd: string, ...args: string[]) {
 
 /**
  * The fenced code block between `<!-- readme-recovery-<marker>:start/end -->`
- * in THIS checkout's real README.md (fix round 1, I2) — not a hand-copied
+ * in THIS checkout's real README.md — not a hand-copied
  * approximation, so a test executing it proves what a reader actually sees.
  */
 function extractReadmeBlock(marker: string): string {
@@ -1445,9 +1445,9 @@ describe("update.sh after git pull", () => {
 });
 
 
-// ─── fix round 1, I4: the .bat files' line endings must not block the pull ──
+// ─── the .bat files' line endings must not block the pull ──
 
-describe("update.sh before git pull: install.bat / update.bat line endings (fix round 1, I4)", () => {
+describe("update.sh before git pull: install.bat / update.bat line endings", () => {
   const BAT_V1 = "@echo off\r\nrem v1\r\n";
   const BAT_V2 = "@echo off\r\nrem v2\r\n";
 
@@ -1534,7 +1534,7 @@ describe("update.sh before git pull: install.bat / update.bat line endings (fix 
     expect(fs.readFileSync(path.join(work, ".git/info/attributes"), "utf8")).toBe("*.png binary\n");
   });
 
-  it("SIGTERM or SIGINT during the override: the trap puts .git/info/attributes back exactly (fix round 2)", async () => {
+  it("SIGTERM or SIGINT during the override: the trap puts .git/info/attributes back exactly", async () => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
       const origin = originWithBats(true);
       const work = path.join(tmp, `work-${signal}`);
@@ -1552,7 +1552,7 @@ describe("update.sh before git pull: install.bat / update.bat line endings (fix 
     }
   }, 60_000);
 
-  it("SIGKILL during the override (no trap can run): the NEXT run strips the marked lines first, and .bat files check out CRLF again (fix round 2)", async () => {
+  it("SIGKILL during the override (no trap can run): the NEXT run strips the marked lines first, and .bat files check out CRLF again", async () => {
     const origin = originWithBats(true);
     const work = path.join(tmp, "work");
     git(tmp, "clone", "-q", origin, work);
@@ -1579,7 +1579,7 @@ describe("update.sh before git pull: install.bat / update.bat line endings (fix 
     expect(fs.readFileSync(path.join(work, "install.bat"), "utf8")).toBe(BAT_V2);
   }, 60_000);
 
-  it("an attributes file with NO trailing newline: the override starts on its own line (it works) and the file is restored byte for byte (fix round 2)", () => {
+  it("an attributes file with NO trailing newline: the override starts on its own line (it works) and the file is restored byte for byte", () => {
     const origin = originWithBats(true);
     const work = path.join(tmp, "work");
     git(tmp, "clone", "-q", origin, work);
@@ -1627,7 +1627,7 @@ describe("update.sh before git pull: install.bat / update.bat line endings (fix 
     expect(git(work, "status", "--porcelain", "--", "install.bat", "update.bat")).toBe("");
   });
 
-  // ─── README one-time recovery command (fix round 1, I2) ─────────────────
+  // ─── README one-time recovery command ─────────────────
   // Nested in this describe (not module scope): it reuses originWithBats,
   // touchBats and pushBatChange above, which are closures over BAT_V1/BAT_V2.
   //
@@ -1637,8 +1637,8 @@ describe("update.sh before git pull: install.bat / update.bat line endings (fix 
   // can pull the ACTUAL documented text out of README.md and execute it,
   // rather than a hand-copied approximation that could silently drift from
   // what a reader actually sees.
-  describe("README recovery command, extracted verbatim from README.md and executed (fix round 1, I2)", () => {
-  // Final review FIX 5 (Task 8 MUST-FIX): the clone starts from the
+  describe("README recovery command, extracted verbatim from README.md and executed", () => {
+  // The clone starts from the
   // PRE-RELEASE scripts (develop 663523c), as every real reader's does. With
   // the CURRENT update.sh in the clone, a broken README block still passed:
   // its failed `git pull` fell through to `./update.sh`, which self-heals the
@@ -1720,7 +1720,7 @@ describe("update.sh before git pull: install.bat / update.bat line endings (fix 
     sqliteInstall(work);
     touchBats(work);
     fs.mkdirSync(path.join(work, ".git/info"), { recursive: true });
-    // No trailing newline (fix round 1, I2): the exact case the ORIGINAL
+    // No trailing newline: the exact case the ORIGINAL
     // recovery command's `printf '...' >> "$ATTRS"` glued onto, corrupting
     // the user's last line.
     fs.writeFileSync(path.join(work, ".git/info/attributes"), "*.png binary");

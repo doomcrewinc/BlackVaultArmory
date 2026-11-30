@@ -155,8 +155,8 @@ describe("getDashboardStats — supply counts", () => {
 describe("getDashboardStats — the expiry timezone boundary", () => {
   it("resolves today from the SETTINGS timezone, not the raw instant", async () => {
     // expiredCount and expiringSoonCount are the numbers the user reads
-    // first. A caller handing `new Date()` straight to expiryStatus — the
-    // regression this phase spent a fix round preventing — would report
+    // first. A caller handing `new Date()` straight to expiryStatus
+    // would report
     // expired: 1, soon: 0 here. Nothing else in the suite covered this path.
     vi.useFakeTimers();
     vi.setSystemTime(EVENING_IN_DENVER);

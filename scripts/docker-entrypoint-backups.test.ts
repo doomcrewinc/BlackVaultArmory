@@ -1,6 +1,6 @@
 /**
- * scripts/docker-entrypoint.sh, the /app/backups step (full backups, Task 6,
- * Review Focus 1: a NAS mount where chown/chmod is refused).
+ * scripts/docker-entrypoint.sh, the /app/backups step (full backups,
+ * A NAS mount where chown/chmod is refused).
  *
  * The real script is run under `sh`, on the host, with two things replaced:
  * - its fixed paths (/app/backups, /run/blackvault-secrets, /run/secrets,
@@ -122,7 +122,7 @@ describe.skipIf(skip)("docker-entrypoint.sh: the /app/backups step", () => {
     expect(fs.readdirSync(backups)).toEqual([]); // the write test left nothing behind
   });
 
-  it("Review Focus 1: chown refused, but the app user can write → one clear WARNING, and it continues", () => {
+  it("chown refused, but the app user can write → one clear WARNING, and it continues", () => {
     fs.mkdirSync(backups, { mode: 0o755 });
     const r = run({ BV_REFUSE: "chown,chmod" });
     started(r);
@@ -133,12 +133,12 @@ describe.skipIf(skip)("docker-entrypoint.sh: the /app/backups step", () => {
     expect(fs.readdirSync(backups)).toEqual([]);
   });
 
-  // Fix round 1 (Important 1). chmod needs only "the caller owns the folder",
+  // chmod needs only "the caller owns the folder",
   // so it can SUCCEED where chown is refused (root owns the mount but may not
   // chown it). 0700 with an owner that is not the app user would lock the app
   // out of a folder it could write through group/other bits — and the change
   // would stay on the share.
-  it("fix round 1: after a refused chown, chmod is NOT run on the backup folder — a 0777 folder stays 0777 and stays writable", () => {
+  it("after a refused chown, chmod is NOT run on the backup folder — a 0777 folder stays 0777 and stays writable", () => {
     fs.mkdirSync(backups);
     fs.chmodSync(backups, 0o777);
     const r = run({ BV_REFUSE: "chown" }); // chmod itself would succeed
@@ -157,7 +157,7 @@ describe.skipIf(skip)("docker-entrypoint.sh: the /app/backups step", () => {
     expect(r.stderr).not.toMatch(/owner/);
   });
 
-  it("Review Focus 1: chown and chmod refused and the app user CANNOT write → a WARNING naming the folder and BLACKVAULT_BACKUP_DIR, and the app STILL starts", () => {
+  it("chown and chmod refused and the app user CANNOT write → a WARNING naming the folder and BLACKVAULT_BACKUP_DIR, and the app STILL starts", () => {
     fs.mkdirSync(backups, { mode: 0o500 });
     const r = run({ BV_REFUSE: "chown,chmod" });
     started(r);

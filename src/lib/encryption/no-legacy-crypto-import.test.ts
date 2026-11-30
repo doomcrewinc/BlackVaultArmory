@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * Task 8: the V1 crypto shim (src/lib/crypto.ts — a passthrough encryptField
+ * The V1 crypto shim (src/lib/crypto.ts — a passthrough encryptField
  * plus a decryptField that unwrapped pre-V1 `enc:` values) is retired. The
  * field-encryption extension now decrypts every registered field on every
  * read (src/lib/encryption/extension.ts), so every call site that used to
@@ -31,7 +31,7 @@ function collectFiles(dir: string, matchExt: (p: string) => boolean): string[] {
   return out;
 }
 
-describe("no file imports the retired src/lib/crypto.ts (Task 8)", () => {
+describe("no file imports the retired src/lib/crypto.ts", () => {
   const srcFiles = collectFiles(path.join(REPO_ROOT, "src"), (p) => /\.(ts|tsx|mjs|js)$/.test(p));
   const scriptFiles = collectFiles(path.join(REPO_ROOT, "scripts"), (p) => /\.(ts|mjs|js)$/.test(p));
   const allFiles = [...srcFiles, ...scriptFiles].map((p) => path.relative(REPO_ROOT, p));

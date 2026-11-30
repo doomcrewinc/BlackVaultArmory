@@ -1,5 +1,5 @@
 /**
- * The shared passphrase reader (ruling R37): what a passphrase FILE's bytes
+ * The shared passphrase reader: what a passphrase FILE's bytes
  * become. The end-to-end proofs (a BOM file seals a backup that the typed
  * passphrase opens) are in scripts/full-backup-cli.test.ts and
  * scripts/full-restore-cli.test.ts.

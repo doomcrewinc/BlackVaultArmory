@@ -1,5 +1,5 @@
 #!/bin/bash
-# Field-encryption key handling on REAL Linux Docker (Task 7, carry I3).
+# Field-encryption key handling on REAL Linux Docker.
 # Run by the `encryption-key-linux` job in .github/workflows/ci.yml on
 # ubuntu-latest, from the repository root, as a user with passwordless sudo.
 #
@@ -244,7 +244,7 @@ KEY="$APP/secrets/blackvault_encryption_key"
 # The container user cannot read the host file directly — the very problem.
 # If it could, this job would prove nothing about the entrypoint: fail.
 if docker run --rm --user 1001:1001 -v "$APP/secrets:/k:ro" alpine:3 cat /k/blackvault_encryption_key >/dev/null 2>&1; then
-  fail "uid 1001 could read the mode-600 host key file directly; the I3 premise does not hold, so this run proves nothing"
+  fail "uid 1001 could read the mode-600 host key file directly; the premise does not hold, so this run proves nothing"
 fi
 echo "confirmed: uid 1001 cannot read the mode-600 host key file directly"
 wait_healthy
@@ -353,7 +353,7 @@ sudo sqlite3 "$APP/data/db/vault.db" "INSERT INTO Document (id, name, type, file
 sudo docker cp blackvault:/app/storage/uploads/documents "$UPLOADS/"
 echo "after docker cp: $(sudo stat -c '%n %U:%G %a' "$UPLOADS/documents" "$UPLOADS/documents/$SEED_DOC" | tr '\n' ' ')"
 # docker cp gives the copies to the user who ran it; the app (uid 1001) must own them.
-# The README's Linux rescue (final review FIX 2) gives it the whole uploads folder.
+# The README's Linux rescue gives it the whole uploads folder.
 sudo chown -R 1001:1001 "$UPLOADS"
 [ "$(sha_of "$UPLOADS/documents/$SEED_DOC")" = "$SEED_PDF_SHA" ] || fail "the rescued document differs from the seed"
 as_user "docker compose up -d"
@@ -442,7 +442,7 @@ echo "signed-out: /api/capture-passes/x 401, /api/capture/<token> 404 JSON"
 endstep
 
 step "3. rotate-key.sh end to end (SQLite)"
-# Final review FIX 3: a checkout made under umask 077 leaves the mounted
+# A checkout made under umask 077 leaves the mounted
 # snapshot script 0600, owned by the host user, so uid 1001 cannot open it.
 # The in-container uploads copy below must still work: only root reads it.
 as_user "chmod 600 scripts/uploads-snapshot.sh"
@@ -519,7 +519,7 @@ done
 echo "key 600 $TEST_USER, secrets/ 700, snapshots 600, unreadable by other users"
 endstep
 
-step "5. the entrypoint refuses a key file that is a symlink (M9)"
+step "5. the entrypoint refuses a key file that is a symlink"
 as_user "ln -s /etc/shadow secrets/blackvault_encryption_key.new"
 if SYM_OUT=$(as_user "docker compose run --rm -T blackvault true" 2>&1); then
   fail "compose run started with a symlinked .new key: $SYM_OUT"

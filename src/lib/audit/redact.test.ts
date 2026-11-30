@@ -28,7 +28,7 @@ describe("isRedactedField", () => {
 });
 
 describe("isRedactedField: serial fingerprint", () => {
-  it("redacts serialNumberHash (field-encryption Task 3): a keyed fingerprint of the serial, never stored in the audit log", () => {
+  it("redacts serialNumberHash: a keyed fingerprint of the serial, never stored in the audit log", () => {
     expect(isRedactedField("serialNumberHash")).toBe(true);
   });
 });

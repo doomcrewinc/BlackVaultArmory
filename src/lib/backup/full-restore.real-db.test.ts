@@ -7,7 +7,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 /**
- * Task 7 (spec 3c §3): the full-restore engine against a REAL database and
+ * Spec 3c §3: the full-restore engine against a REAL database and
  * REAL folders, and — for the rollback — the REAL snapshot scripts
  * (scripts/uploads-snapshot.sh to take one, scripts/snapshot-restore.sh to
  * put it back), run on the host exactly as the POSIX installer tests run
@@ -237,7 +237,7 @@ const markerExists = () => existsSync(path.join(rootB, MARKER));
 const withoutMarker = (t: Record<string, string>) => Object.fromEntries(Object.entries(t).filter(([p]) => !p.startsWith(MARKER)));
 
 /**
- * The wrapper's rollback, as restore.sh does it (ruling R24): the uploads
+ * The wrapper's rollback, as restore.sh does it: the uploads
  * first (scripts/snapshot-restore.sh), then the DATABASE — only when the
  * engine left its "database step started" marker — then the marker itself.
  * `dbRolledBack` says whether the database step ran.
@@ -327,7 +327,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
     switchKey(KEY_A);
   });
 
-  it("restores onto an install with a DIFFERENT key: identical records, identical file sha256s, every value and file under the NEW key; the target's own files (Review Focus 4) are in .pre-restore-<ts>/", async () => {
+  it("restores onto an install with a DIFFERENT key: identical records, identical file sha256s, every value and file under the NEW key; the target's own files are in .pre-restore-<ts>/", async () => {
     const source = await makeSource();
     const keyIdB = await makeTarget();
     expect(keyIdB).not.toBe(source.keyIdA);
@@ -337,7 +337,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
     const result = await restore(source.archive);
     expect(result).toMatchObject({ file: path.basename(source.archive), files: 3, bytes: IMG_A.length + IMG_BIG.length + DOC_C.length, preRestore: `.pre-restore-${STAMP}`, warnings: [] });
     expect(result.counts.firearms).toBe(2);
-    // M2: the command-line restore asks for a much longer write transaction than the browser's 30 s.
+    // The command-line restore asks for a much longer write transaction than the browser's 30 s.
     expect(FULL_RESTORE_TRANSACTION_TIMEOUT_MS).toBe(30 * 60 * 1000);
     expect(coreHook.options).toEqual([{ logLabel: "full-restore", transactionTimeoutMs: FULL_RESTORE_TRANSACTION_TIMEOUT_MS }]);
 
@@ -363,7 +363,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       expect(sha(await readDecryptedFile(path.join(rootB, rel))), rel).toBe(source.files[rel]);
     }
 
-    // Review Focus 4: everything that was there before — the same-named file, the two files the backup
+    // Everything that was there before — the same-named file, the two files the backup
     // lacks, even the work files — is now under .pre-restore-<ts>/, byte for byte. Nothing was deleted.
     const pre = `.pre-restore-${STAMP}`;
     for (const [rel, digest] of Object.entries(targetBefore)) {
@@ -373,7 +373,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
     expect(sha(await readDecryptedFile(path.join(rootB, pre, "images/firearms/only-on-target.jpg")))).toBe(sha(EXTRA));
     // What lives outside images/ and documents/ was not touched, and no staging folder is left.
     expect(live[".pre-encryption-20260101-000000/old.jpg"]).toBe(targetBefore[".pre-encryption-20260101-000000/old.jpg"]);
-    expect(Object.keys(live).filter((p) => p.startsWith(".restore-"))).toEqual([]); // no staging folder, and the R24 marker was removed
+    expect(Object.keys(live).filter((p) => p.startsWith(".restore-"))).toEqual([]); // no staging folder, and the marker was removed
 
     // The audit entry: written after the replace, attributed like the CLI's BACKUP_CREATED, and it survived.
     const events = await within(10_000, raw.auditEvent.findMany({ where: { action: "RESTORE" } }));
@@ -479,13 +479,13 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
   });
 
   /**
-   * Ruling R26 — the invariant: for ANY uploads tree, a backup that verifies
+   * The invariant: for ANY uploads tree, a backup that verifies
    * restores. The backup leaves out (and reports) every name the restore
    * would refuse. The case / Unicode pairs can only exist on a filesystem
    * that keeps them apart (Linux, CI); the control-character name exists
    * everywhere.
    */
-  it("R26: a tree with a control-character name and colliding names → the backup skips and reports them, verifies, and restores", async () => {
+  it("a tree with a control-character name and colliding names → the backup skips and reports them, verifies, and restores", async () => {
     const source = await makeSource(); // key A; rootA holds a.jpg, big.jpg, c.pdf
     const probe = path.join(work, "case-probe");
     mkdirSync(probe);
@@ -620,7 +620,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       await expectUntouched(() => craftArchive("hugemanifest.bvb", [["db.json", p.db], ["manifest.json", huge]]).then(restore), FullRestoreError, /manifest\.json is too large/);
     }, 120_000);
 
-    it("M3: a db.json that is not a valid backup payload is refused BEFORE the marker: no marker, the database step never starts, and the wrapper's rule reads 'untouched'", async () => {
+    it("a db.json that is not a valid backup payload is refused BEFORE the marker: no marker, the database step never starts, and the wrapper's rule reads 'untouched'", async () => {
       await makeSource();
       const p = await validParts([]);
       const db = JSON.parse(p.db.toString("utf8"));
@@ -644,7 +644,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       expect(failure).toBeInstanceOf(FullRestoreError);
       expect((failure as FullRestoreError).databaseReplaced).toBe(false);
       expect(coreHook.calls).toBe(1);
-      // The marker stays (R24: the database step had started; only the wrapper may decide it is safe to forget).
+      // The marker stays (the database step had started; only the wrapper may decide it is safe to forget).
       expect(existsSync(path.join(rootB, `.restore-${STAMP}.db-started`, "started"))).toBe(true);
       expect(Object.fromEntries(Object.entries(tree(rootB)).filter(([p]) => !p.startsWith(`.restore-${STAMP}.db-started`)))).toEqual(before.files);
       expect(await storedRows()).toBe(before.rows);
@@ -705,7 +705,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       expect(dbFileSha()).toBe(before.db);
 
       const { out, dbRolledBack } = await rollBackFromSnapshot(snap);
-      expect(dbRolledBack).toBe(false); // R24: nothing reached the database, so nothing is done to it
+      expect(dbRolledBack).toBe(false); // nothing reached the database, so nothing is done to it
       expect(out).not.toContain("copied back from the snapshot");
       expect(out).not.toContain("Moved the previous");
       await expectIdentical(before);
@@ -930,8 +930,8 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
   });
 
   describe("scripts/snapshot-restore.sh (more)", () => {
-    // Ruling R28: the rule lives in the script, so no caller — a wrapper, a person following the recovery file — can undo a finished restore.
-    it("R28: uploads mode on a FINISHED restore (no marker, .pre-restore-<ts> in place) changes nothing, says so, exits 0 — with or without a snapshot", async () => {
+    // The rule lives in the script, so no caller — a wrapper, a person following the recovery file — can undo a finished restore.
+    it("uploads mode on a FINISHED restore (no marker, .pre-restore-<ts> in place) changes nothing, says so, exits 0 — with or without a snapshot", async () => {
       const source = await makeSource();
       await makeTarget();
       const snap = await takeSnapshot();
@@ -947,7 +947,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       expect(sh([path.join(ROOT, "scripts/snapshot-restore.sh"), "state", rootB, STAMP]).stdout).toBe("complete\n");
     });
 
-    it("R28: `state` prints started / untouched; `sqlite` given the uploads folder and stamp leaves the database alone unless the marker exists", () => {
+    it("`state` prints started / untouched; `sqlite` given the uploads folder and stamp leaves the database alone unless the marker exists", () => {
       const state = () => sh([path.join(ROOT, "scripts/snapshot-restore.sh"), "state", rootB, STAMP]).stdout;
       expect(state()).toBe("untouched\n");
       const live = path.join(work, "vault.db");
@@ -1022,7 +1022,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       mkdirSync(path.join(rootB, `.restore-${STAMP}/images`), { recursive: true });
       mkdirSync(path.join(rootB, `.pre-restore-${STAMP}/images`), { recursive: true });
       mkdirSync(path.join(rootB, "images"), { recursive: true });
-      mkdirSync(path.join(rootB, MARKER)); // the restore had reached its database step (R28: only then are folders moved back)
+      mkdirSync(path.join(rootB, MARKER)); // the restore had reached its database step (only then are folders moved back)
       writeFileSync(path.join(rootB, "images/from-the-archive.jpg"), "restored content");
       const r = sh([path.join(ROOT, "scripts/snapshot-restore.sh"), "uploads", rootB, STAMP]);
       expect(r.status, r.stderr).toBe(0);

@@ -130,7 +130,7 @@ describe("parseManifest", () => {
   });
 });
 
-describe("manifest strictness (review M6)", () => {
+describe("manifest strictness", () => {
   function parseWith(mutate: (m: Record<string, unknown>) => void): Manifest {
     const m = JSON.parse(JSON.stringify(buildManifest(validInput()))) as Record<string, unknown>;
     mutate(m);

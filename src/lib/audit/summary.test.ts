@@ -264,7 +264,7 @@ describe("summarize — encryption events", () => {
     expect(summarize(event({ action: "ENCRYPTION_ENABLED", changes: null }))).toBe("Encryption enabled");
   });
 
-  it("ENCRYPTION_ENABLED mentions scrubbed audit rows alongside the counts (Task 4b)", () => {
+  it("ENCRYPTION_ENABLED mentions scrubbed audit rows alongside the counts", () => {
     const e = event({
       action: "ENCRYPTION_ENABLED",
       changes: { counts: { Firearm: 1, Accessory: 0, Gear: 0 }, keyId: "abcd1234", scrubbedAuditRows: 3 },
@@ -272,7 +272,7 @@ describe("summarize — encryption events", () => {
     expect(summarize(e)).toBe("Encryption enabled: 1 firearm, 3 audit entries scrubbed");
   });
 
-  it("ENCRYPTION_ENABLED: scrubbed audit rows alone, with every count at 0, still reads as a sentence (Task 4b)", () => {
+  it("ENCRYPTION_ENABLED: scrubbed audit rows alone, with every count at 0, still reads as a sentence", () => {
     const e = event({
       action: "ENCRYPTION_ENABLED",
       changes: { counts: { Firearm: 0, Accessory: 0, Gear: 0 }, keyId: "abcd1234", scrubbedAuditRows: 1 },
@@ -332,7 +332,7 @@ describe("summarize — capture passes", () => {
   });
 });
 
-describe("summarize — exhaustiveness (Fix round 1, item 6)", () => {
+describe("summarize — exhaustiveness", () => {
   // The `default` branch silently handles any action with no dedicated case,
   // producing "<ACTION> — <who>[ — "label"]" — this iterates every real
   // action and asserts none of them fall through to it.
@@ -342,7 +342,7 @@ describe("summarize — exhaustiveness (Fix round 1, item 6)", () => {
   });
 });
 
-describe("summarize — dates render formatted, not raw ISO (Fix round 1, item 2)", () => {
+describe("summarize — dates render formatted, not raw ISO", () => {
   it("a date-only field's before/after render as a calendar day", () => {
     const e = event({
       action: "UPDATE",
@@ -367,7 +367,7 @@ describe("summarize — dates render formatted, not raw ISO (Fix round 1, item 2
   });
 });
 
-describe("displayValue (Fix round 1, item 2)", () => {
+describe("displayValue", () => {
   it("renders a non-date-only ISO instant as local date + time", () => {
     expect(displayValue(new Date(2026, 8, 29, 20, 32, 4).toISOString())).toBe("Sep 29, 2026, 8:32 PM");
   });
@@ -392,7 +392,7 @@ describe("displayValue (Fix round 1, item 2)", () => {
   });
 });
 
-describe("detailEntries — date-kind and redaction awareness (Fix round 1, item 2 and item 1's redaction fix)", () => {
+describe("detailEntries — date-kind and redaction awareness", () => {
   it("flags a field the app's DATE_ONLY_FIELDS registry lists for this model", () => {
     const entries = detailEntries(
       { acquisitionDate: ["2026-09-01T00:00:00.000Z", "2026-09-02T00:00:00.000Z"] },

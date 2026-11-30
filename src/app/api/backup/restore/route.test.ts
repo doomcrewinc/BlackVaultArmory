@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
     createMany: vi.fn(),
     upsert: vi.fn(),
     update: vi.fn(),
-    // Read by configuredZone (review I1) before the write transaction opens,
+    // Read by configuredZone before the write transaction opens,
     // on the OUTER prisma client — null timezone means "UTC", which keeps
     // every existing UTC-midnight fixture in this file unaffected.
     findUnique: vi.fn(async () => ({ timezone: null })),
@@ -164,7 +164,7 @@ describe("POST /api/backup/restore", () => {
     for (const { key } of BACKUP_MODELS) expect(json.counts[key], key).toBe(1);
   });
 
-  it("M2: the browser restore keeps its 30 s write transaction; a caller's transactionTimeoutMs reaches prisma.$transaction", async () => {
+  it("the browser restore keeps its 30 s write transaction; a caller's transactionTimeoutMs reaches prisma.$transaction", async () => {
     await POST(restoreRequest(v11Payload()));
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.transaction.mock.calls[0][1]).toEqual({ timeout: 30000 });
@@ -307,7 +307,7 @@ describe("POST /api/backup/restore", () => {
     expect(json.counts.dateNormalizationAudits).toBe(0);
   });
 
-  // Task 1 deliberately kept Kit and KitItem out of V1_0_MODEL_NAMES, so a
+  // Kit and KitItem are deliberately kept out of V1_0_MODEL_NAMES, so a
   // backup file written before the kits branch existed carries neither key.
   // The spec's rule for that is explicit — "a missing key is an empty table,
   // not a failure" — and it matters more here than for gear: a restore that
@@ -462,7 +462,7 @@ describe("POST /api/backup/restore", () => {
     expect(row.nfaRegisteredTo).toBe("Doe Family Trust");
     // Not re-derived by the NFA-classification normalizer (the rule under
     // test here). It DOES pass through the shared legacy-date zone-check
-    // (review I1, applied to every row regardless of class — the same way
+    // (applied to every row regardless of class — the same way
     // the startup migration applies it unconditionally), which reads this
     // already-UTC-midnight value as a Date instead of leaving the original
     // string — same calendar day, same instant, just the app-facing type.
@@ -768,9 +768,9 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  // --- Review M1/M2: content errors vs genuine server faults ---------------
+  // --- content errors vs genuine server faults ---------------
 
-  it("M2: our own TypeError (encryption extension validation) is 400 with a safe message, not 500", async () => {
+  it("our own TypeError (encryption extension validation) is 400 with a safe message, not 500", async () => {
     const err = new TypeError("Firearm.serialNumber must be a string");
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeTxFailingAt("firearm", err)));
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -784,7 +784,7 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  it("M2: a PrismaClientKnownRequestError (e.g. P2002 duplicate serial) is 400, not 500", async () => {
+  it("a PrismaClientKnownRequestError (e.g. P2002 duplicate serial) is 400, not 500", async () => {
     const err = Object.assign(new Error("Unique constraint failed on the fields: (`serialNumberHash`)"), {
       name: "PrismaClientKnownRequestError",
       code: "P2002",
@@ -800,7 +800,7 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  it("M2: an unclassified error stays 500 (not every transaction failure is a content error)", async () => {
+  it("an unclassified error stays 500 (not every transaction failure is a content error)", async () => {
     const err = new Error("ECONNRESET");
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeTxFailingAt("firearm", err)));
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -810,11 +810,11 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  // Review round 2, M2 follow-up: the P2xxx match was too broad and also
+  // The P2xxx match was too broad and also
   // caught infrastructure codes. P2028 ("transaction API error") is the
   // review's own example — it must stay 500, not become a false "your
   // backup file is bad" 400.
-  it("M2 follow-up: P2028 (a transaction API error — infrastructure, not content) stays 500", async () => {
+  it("P2028 (a transaction API error — infrastructure, not content) stays 500", async () => {
     const err = Object.assign(new Error("Transaction API error: Transaction already closed"), {
       name: "PrismaClientKnownRequestError",
       code: "P2028",
@@ -830,7 +830,7 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  it.each(["P2024", "P2034"])("M2 follow-up: %s (connection timeout / write conflict — infrastructure) stays 500", async (code) => {
+  it.each(["P2024", "P2034"])("%s (connection timeout / write conflict — infrastructure) stays 500", async (code) => {
     const err = Object.assign(new Error("infra"), { name: "PrismaClientKnownRequestError", code });
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeTxFailingAt("firearm", err)));
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -840,7 +840,7 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  it.each(["P2002", "P2000", "P2003", "P2011", "P2020"])("M2 follow-up: %s (a content/constraint code) is 400", async (code) => {
+  it.each(["P2002", "P2000", "P2003", "P2011", "P2020"])("%s (a content/constraint code) is 400", async (code) => {
     const err = Object.assign(new Error("content"), { name: "PrismaClientKnownRequestError", code });
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeTxFailingAt("firearm", err)));
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -850,7 +850,7 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  it("M1: a PrismaClientValidationError's row-dumping message is never logged; code/name/model are", async () => {
+  it("a PrismaClientValidationError's row-dumping message is never logged; code/name/model are", async () => {
     const dump = `Invalid \`prisma.firearm.create()\` invocation:\n{ data: { name: "SecretRifleName", notes: "SUPER SECRET NOTE", manufacturer: 12345 } }`;
     const err = Object.assign(new Error(dump), { name: "PrismaClientValidationError" });
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeTxFailingAt("firearm", err)));
@@ -870,7 +870,7 @@ describe("POST /api/backup/restore", () => {
     spy.mockRestore();
   });
 
-  it("M1: a plain TypeError's (safe, templated) message IS logged, with the model", async () => {
+  it("a plain TypeError's (safe, templated) message IS logged, with the model", async () => {
     const err = new TypeError("Firearm.serialNumber must be a string");
     mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(makeTxFailingAt("firearm", err)));
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -920,7 +920,7 @@ describe("POST /api/backup/restore", () => {
 
   it("a damaged sealed envelope returns 400 and changes nothing", async () => {
     const envelope = JSON.parse(sealBackup(PASSPHRASE, JSON.stringify(v11Payload())));
-    envelope.kdf.N = 2 ** 30; // also covers the "huge scrypt parameters" guard (Review Focus 2)
+    envelope.kdf.N = 2 ** 30; // also covers the "huge scrypt parameters" guard
     const response = await POST(restoreRequest({ sealed: envelope, passphrase: PASSPHRASE }));
 
     expect(response.status).toBe(400);
@@ -935,7 +935,7 @@ describe("POST /api/backup/restore", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
-  // --- Carry M6: legacy enc: values in an old backup ------------------------
+  // --- legacy enc: values in an old backup ------------------------
 
   function legacyEncrypt(hex: string, value: string): string {
     const iv = randomBytes(12);

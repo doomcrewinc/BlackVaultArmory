@@ -1,5 +1,5 @@
 /**
- * reencrypt-files.sh (full-backups spec §3, Task 8), run for real under bash
+ * reencrypt-files.sh (full-backups spec §3), run for real under bash
  * with a stub `docker` first on PATH. As in scripts/full-backup-wrapper.test.ts
  * the stub records, per call, its argv, its whole environment and the argv of
  * every process alive at that moment, and — for the re-encryption program's
@@ -218,7 +218,7 @@ describe.skipIf(isWindows)("reencrypt-files.sh", () => {
       expect(fs.existsSync(path.join(rec, "stdin"))).toBe(false);
     });
 
-    // Ruling R31: as in rotate-key.sh, a BlackVault that was running and did not come back is a failure of the run.
+    // As in rotate-key.sh, a BlackVault that was running and did not come back is a failure of the run.
     it("the restart fails after a good run: exit 1, and the last line says the re-encryption itself completed and only starting BlackVault failed, with the command", () => {
       const r = run(["--from-key-file", keyFile()], { env: { BV_STUB_RUNNING: "1", BV_STUB_STDOUT: OK_LINE, BV_STUB_FAIL_ON: "start" } });
       expect(r.code).toBe(1);
@@ -454,7 +454,7 @@ describe("reencrypt-files.bat (static checks; executed only by the Windows CI jo
       const at = code.indexOf(label);
       return code.slice(at, at + n);
     };
-    // Ruling R31: a BlackVault that was running and did not come back makes the run exit 1, whatever the program said.
+    // A BlackVault that was running and did not come back makes the run exit 1, whatever the program said.
     expect(ending(":ended_ok", 4)).toEqual([
       ":ended_ok",
       "if defined BV_START_FAILED goto :ended_ok_not_started",

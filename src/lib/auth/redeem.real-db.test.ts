@@ -4,7 +4,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { NextRequest } from "next/server";
 
 /**
- * Single-use tokens against REAL SQLite (Review Focus #2 and #4). The mocked route tests
+ * Single-use tokens against REAL SQLite. The mocked route tests
  * simulate rollback; this proves it: two concurrent redemptions of one invite create exactly
  * one account, and a duplicate username rolls the transaction back so the invite stays unused.
  *

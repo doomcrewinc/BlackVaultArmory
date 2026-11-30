@@ -5,7 +5,7 @@ import { NextRequest } from "next/server";
 
 /**
  * Sealed backups and restore (field-encryption spec §3, "Sealed backup
- * format" / "Backup UI" / "Restore"; Task 5 brief Step 1), against a REAL
+ * format" / "Backup UI" / "Restore"), against a REAL
  * database — a throw-away SQLite file, migrated with `prisma migrate deploy`,
  * deleted afterwards. The dev database is never touched.
  *
@@ -401,9 +401,9 @@ describe("sealed backup round trip (field-encryption spec §3)", () => {
     await prisma.appSettings.update({ where: { id: "singleton" }, data: { backupDestinationPath: null } });
   });
 
-  // --- Review I1: legacy non-midnight NFA instant, zone-corrected like startup ---
+  // --- legacy non-midnight NFA instant, zone-corrected like startup ---
 
-  it("I1: a legacy non-midnight NFA instant restores as the SAME calendar day as acquisitionDate, in the owner's configured zone", async () => {
+  it("a legacy non-midnight NFA instant restores as the SAME calendar day as acquisitionDate, in the owner's configured zone", async () => {
     await prisma.appSettings.upsert({
       where: { id: "singleton" },
       create: { id: "singleton", timezone: "Australia/Sydney" },
@@ -453,9 +453,9 @@ describe("sealed backup round trip (field-encryption spec §3)", () => {
     }
   }, 30_000);
 
-  // --- Review M2: a real content error (duplicate serial) is 400, not 500 ---
+  // --- a real content error (duplicate serial) is 400, not 500 ---
 
-  it("M2: a real duplicate serial inside an otherwise well-formed backup is 400, and nothing is written", async () => {
+  it("a real duplicate serial inside an otherwise well-formed backup is 400, and nothing is written", async () => {
     await prisma.firearm.create({
       data: {
         id: "rt-firearm-existing",
@@ -499,7 +499,7 @@ describe("sealed backup round trip (field-encryption spec §3)", () => {
     expect(existing.serialNumber).toBe("RT-SERIAL-EXISTING");
   });
 
-  // --- Review round 2, M1 (not fixed in round 1): Prisma's OWN log:["error"] ---
+  // --- Prisma's OWN log:["error"] ---
   // printed row data to stdout/stderr directly, independent of this route's
   // own console.error call. src/lib/prisma.ts now constructs every client
   // with log: [{ emit: "event", level: "error" }] and a handler that never
@@ -508,7 +508,7 @@ describe("sealed backup round trip (field-encryption spec §3)", () => {
   // genuine wrong-type column value), not a mocked error shape, with every
   // console method AND the raw stdout/stderr write streams captured.
 
-  it("M1 (fix round 2): a real Prisma validation error during restore never prints the row's name or notes, on any output channel", async () => {
+  it("a real Prisma validation error during restore never prints the row's name or notes, on any output channel", async () => {
     const canaryName = "StdoutLeakCanaryName";
     const canaryNote = "StdoutLeakCanaryNote";
     const captured: string[] = [];

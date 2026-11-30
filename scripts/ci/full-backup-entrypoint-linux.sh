@@ -1,13 +1,13 @@
 #!/bin/bash
 # full-backup-entrypoint-linux.sh IMAGE — the image's entrypoint and a backup
-# folder whose owner and mode cannot be changed (full backups, Task 6, Review
-# Focus 1: a NAS mount). Real Linux Docker; nothing is stubbed.
+# folder whose owner and mode cannot be changed (full backups,
+# a NAS mount). Real Linux Docker; nothing is stubbed.
 #
 # A network share is imitated by dropping CAP_CHOWN and CAP_FOWNER from the
 # container: root's chown of /app/backups is then refused (EPERM). The folder
 # is a tmpfs owned by root, so nothing touches the host — and because root
 # OWNS it, a chmod would still succeed (chmod needs ownership, not a
-# capability). That is the case fix round 1 is about: after a refused chown
+# capability). That is the case this tests: after a refused chown
 # the entrypoint must NOT chmod the folder to 0700, or uid 1001 loses the
 # write access it had through the other bits.
 #   mode 1777  → chown refused, uid 1001 can write: a WARNING, the mode is
@@ -20,7 +20,7 @@
 # start, and that path has its own job (scripts/ci/encryption-key-linux.sh).
 #
 # In both NAS cases the REAL backup program then runs in that container
-# (Task 9), against a scratch SQLite database it migrates itself and a
+# against a scratch SQLite database it migrates itself and a
 # throw-away key given in the environment:
 #   writable      → exit 0, the BLACKVAULT_FULL_BACKUP_OK line, and the .bvb
 #                   is in the folder, mode 600, owned by uid 1001.

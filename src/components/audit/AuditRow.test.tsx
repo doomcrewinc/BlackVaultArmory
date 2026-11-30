@@ -78,12 +78,12 @@ describe("AuditRow", () => {
     expect(screen.getByText("—")).toBeTruthy();
   });
 
-  it("shows the time of day, not just the date (Fix round 1, item 1a)", () => {
+  it("shows the time of day, not just the date", () => {
     render(<AuditRow event={BASE} />);
     expect(screen.getByText(/\d{1,2}:\d{2}\s*(AM|PM)/i)).toBeTruthy();
   });
 
-  it("shows 'redacted', not 'changed', for a redacted field in a CREATE/DELETE snapshot (Fix round 1, item 7)", () => {
+  it("shows 'redacted', not 'changed', for a redacted field in a CREATE/DELETE snapshot", () => {
     const event: AuditEventDto = {
       ...BASE,
       action: "CREATE",

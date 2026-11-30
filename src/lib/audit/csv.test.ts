@@ -176,7 +176,7 @@ describe("toCsv", () => {
     );
   });
 
-  it("guards an item label containing =HYPERLINK(...) — Review Focus #4", () => {
+  it("guards an item label containing =HYPERLINK(...)", () => {
     const events: AuditEventDto[] = [
       {
         id: "e1",

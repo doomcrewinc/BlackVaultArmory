@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EntryNameSet, entryNameRefusal, printableName } from "./entry-names";
 
-/** Ruling R26: the one name rule shared by the backup walk, verifyFullBackup and the restore. */
+/** The one name rule shared by the backup walk, verifyFullBackup and the restore. */
 describe("entry names a full backup may hold", () => {
   it("accepts the names the app itself writes, and ordinary hand-placed ones", () => {
     const names = new EntryNameSet();
@@ -54,7 +54,7 @@ describe("entry names a full backup may hold", () => {
     expect(names.add("files/images/b/c.jpg")).toBeNull();
   });
 
-  it("M4: a path the archive format (ustar) cannot hold is refused like any other unsupported name — by bytes, not characters", () => {
+  it("a path the archive format (ustar) cannot hold is refused like any other unsupported name — by bytes, not characters", () => {
     const why = /too long for a backup/;
     // The last segment: at most 100 bytes.
     expect(entryNameRefusal(`files/images/${"n".repeat(100)}`)).toBeNull();

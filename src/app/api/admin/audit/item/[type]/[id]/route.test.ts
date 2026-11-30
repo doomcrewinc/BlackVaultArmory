@@ -65,7 +65,7 @@ describe("GET /api/admin/audit/item/:type/:id", () => {
     expect(m.listAuditEvents).toHaveBeenCalledWith({ type: "Firearm", entityId: "f1" });
   });
 
-  // Fix round 1, Minor: a NUL byte in either path param would otherwise
+  // A NUL byte in either path param would otherwise
   // reach Prisma/Postgres as-is and error 22021 (500). An empty result,
   // not a 500.
   it("returns an empty result, not a 500, for a NUL byte in the path type or id", async () => {

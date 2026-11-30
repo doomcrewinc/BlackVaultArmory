@@ -271,7 +271,7 @@ describe("file encryption", () => {
     expect(() => core.decryptFile(other, name, enc)).toThrow(expect.objectContaining({ code: "KEY_MISMATCH" }));
     expect(() => core.decryptFile(keys, name, Buffer.from("BVF1"))).toThrow(expect.objectContaining({ code: "MALFORMED" }));
   });
-  it("basename must be a non-empty string (M2)", () => {
+  it("basename must be a non-empty string", () => {
     expect(() => core.encryptFile(keys, "", Buffer.from("x")))
       .toThrow(expect.objectContaining({ code: "MALFORMED" }));
     expect(() => core.encryptFile(keys, null as unknown as string, Buffer.from("x")))
@@ -285,7 +285,7 @@ describe("file encryption", () => {
     expect(() => core.decryptFile(keys, undefined as unknown as string, enc))
       .toThrow(expect.objectContaining({ code: "MALFORMED" }));
   });
-  it("fileKeyId rejects a key id that is not 8 lowercase hex chars (M3)", () => {
+  it("fileKeyId rejects a key id that is not 8 lowercase hex chars", () => {
     const enc = core.encryptFile(keys, name, Buffer.from("x"));
     const bad = Buffer.from(enc);
     bad.write("ZZZZZZZZ", 5, "ascii"); // same length, not hex — must not reach log/compare as a key id
@@ -461,7 +461,7 @@ describe("streaming full backups (BVB1)", () => {
   }, 30000);
 });
 
-describe("streaming full backups (BVB1) — fix round 1", () => {
+describe("streaming full backups (BVB1), more cases", () => {
   const PASS = "correct horse battery";
   const CHUNK = 1048576;
   const SEALED_CHUNK = CHUNK + 16;

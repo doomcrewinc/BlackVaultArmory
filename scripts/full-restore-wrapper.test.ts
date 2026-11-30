@@ -1,5 +1,5 @@
 /**
- * restore.sh (full-backups spec §3, Task 7), run for real under bash with a
+ * restore.sh (full-backups spec §3), run for real under bash with a
  * stub `docker` first on PATH, against a scratch install on a real
  * filesystem: a real SQLite-file stand-in, a real uploads tree.
  *
@@ -118,7 +118,7 @@ case "$*" in
     stamp=""; prev=""; for a in "$@"; do [ "$prev" = "--stamp" ] && stamp=$a; prev=$a; done
     # BV_STUB_HIDE_PRE=1: as on native Linux, the program's .pre-restore-<time> (mode 0700, uid 1001) cannot be entered by the host user.
     [ "\${BV_STUB_HIDE_PRE:-}" = 1 ] && trap 'chmod 000 "$dd/uploads/.pre-restore-$stamp" 2>/dev/null' EXIT
-    # What is on disk WHILE the restore runs: the recovery file (ruling R25).
+    # What is on disk WHILE the restore runs: the recovery file.
     cat backups/restore-*-RECOVERY.txt > "${rec}/recovery-during" 2>/dev/null
     marker() { mkdir -p "$dd/uploads/.restore-$stamp.db-started" && : > "$dd/uploads/.restore-$stamp.db-started/started"; }
     swap_images() {
@@ -433,7 +433,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
     });
   });
 
-  describe("R24: the database is rolled back only when the restore had reached it (its marker exists)", () => {
+  describe("the database is rolled back only when the restore had reached it (its marker exists)", () => {
     it("SQLite, killed after the marker: uploads FIRST (staging goes, space is freed), then the database, then the marker, then start; byte-identical to before", () => {
       const before = install();
       const r = run([NAME, "--yes", "--passphrase-file", passFile()], { env: { BV_STUB_RESTORE: "crash" } });
@@ -441,7 +441,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
       expect(r.stdout).toBe("");
       const stamp = stampOf();
       expect(afterRestore()).toEqual([
-        `${ROLLBACK()} state /app/uploads ${stamp}`, // how far it got is asked inside a container first (I1)
+        `${ROLLBACK()} state /app/uploads ${stamp}`, // how far it got is asked inside a container first
         `${ROLLBACK()} uploads /app/uploads ${stamp} /bv-backups/${upSnapName()}`,
         `${ROLLBACK()} sqlite /bv-backups/${dbSnapName()} /app/data/vault.db /app/uploads ${stamp}`,
         `${ROLLBACK()} clear-marker /app/uploads ${stamp}`,
@@ -547,7 +547,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
       expect(recoveryFiles()).toHaveLength(1);
     });
 
-    describe("I1: on native Linux the host user cannot enter .pre-restore-<time> (0700, uid 1001): the container is asked FIRST", () => {
+    describe("on native Linux the host user cannot enter .pre-restore-<time> (0700, uid 1001): the container is asked FIRST", () => {
       const modes = () => afterRestore().map((c) => c.split("/bv-snapshot-restore.sh ")[1]?.split(" ")[0] ?? c);
       const unhide = () => {
         for (const n of fs.readdirSync(path.join(app, "data/uploads"))) if (n.startsWith(".pre-restore-")) fs.chmodSync(path.join(app, "data/uploads", n), 0o755);
@@ -623,7 +623,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
     });
   });
 
-  describe("R25: the recovery file", () => {
+  describe("the recovery file", () => {
     it("exists WHILE the restore runs, names the snapshot, and is gone after a success", () => {
       const r = run([NAME, "--yes", "--passphrase-file", passFile()]);
       expect(r.code, r.stderr).toBe(0);
@@ -756,7 +756,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
     });
   });
 
-  describe("interrupted (R25)", () => {
+  describe("interrupted", () => {
     it.each(["SIGTERM", "SIGHUP", "SIGINT"] as NodeJS.Signals[])("%s while the restore runs: the restore container is stopped BY NAME and seen to be gone, then the recovery text is shown; the file stays; BlackVault is not started", async (signal) => {
       const r = await runAndSignal("restore.pid", signal, { BV_STUB_RESTORE: "hang" });
       expect(r.code).toBe(1);
@@ -1074,7 +1074,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
       expect(install()).toEqual(before);
     });
 
-    // I1: the same blind spot before the run. The host cannot enter the uploads folder, so the container is asked.
+    // The same blind spot before the run. The host cannot enter the uploads folder, so the container is asked.
     it.each([[".pre-restore-20270101-000000/images", "complete"]])("the uploads folder cannot be entered from the host and %s is there: the container is asked, and the restore is refused before BlackVault is stopped", (leftover) => {
       fs.mkdirSync(path.join(app, "data/uploads", leftover), { recursive: true });
       fs.chmodSync(path.join(app, "data/uploads"), 0o000);
@@ -1099,12 +1099,12 @@ describe.skipIf(isWindows)("restore.sh", () => {
   });
 
   /**
-   * Ruling R28. The wrapper is DEAD (kill -9: a closed window, a crashed
+   * The wrapper is DEAD (kill -9: a closed window, a crashed
    * host) while the restore container runs on and ends in one of the three
    * states. All that is left is the recovery file. Its commands are then run
    * EXACTLY AS PRINTED, every one of them, in order.
    */
-  describe("R28: the recovery file's commands, run exactly as printed, are right in each of the three states", () => {
+  describe("the recovery file's commands, run exactly as printed, are right in each of the three states", () => {
     async function wrapperDies(mode: string) {
       const r = await runAndSignal("restore.pid", "SIGKILL", { BV_STUB_RESTORE: mode, BV_STUB_THEN_HANG: "1" });
       expect(r.code).toBeNull(); // killed: no trap ran
@@ -1151,7 +1151,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
       expect(recoveryFiles()).toEqual([]);
     }, TEST_LIMIT_MS);
 
-    // Task 7 re-review, new breakage 1: run after a line that failed, clear-marker removed the only thing
+    // Run after a line that failed, clear-marker removed the only thing
     // that says "the database step was reached", and the half-rolled-back install then read as untouched.
     it("(b2) STARTED, and the database line FAILS: the chain stops there — the marker is still present and `state` still says started; run again, it finishes the job", async () => {
       const before = install();
@@ -1393,7 +1393,7 @@ describe.skipIf(isWindows)("restore.sh", () => {
       expect(fs.existsSync(path.join(app, "backups"))).toBe(false);
     });
 
-    it("R21: no terminal and no --yes → exit 1 before anything is checked, stopped or changed; docker is never called", () => {
+    it("no terminal and no --yes → exit 1 before anything is checked, stopped or changed; docker is never called", () => {
       for (const devNull of [true, false]) {
         const r = run([NAME, "--passphrase-file", passFile()], { devNull });
         expect(r.code).toBe(1);
@@ -1570,7 +1570,7 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
     expect(powershellStep(backupCode)).toHaveLength(1);
     expect(powershellStep(code)[0]).toBe(powershellStep(backupCode)[0]);
     // It is the ONLY way restore.bat hands anything to a program on stdin, and it runs with backup.bat's "ask once" mode.
-    // Ruling R27: ONE call, so one PowerShell process and one passphrase prompt for both programs.
+    // ONE call, so one PowerShell process and one passphrase prompt for both programs.
     expect(code.filter((l) => l.includes("call :run_with_passphrase"))).toEqual(["call :run_with_passphrase"]);
     const at = code.indexOf(":run_with_passphrase");
     expect(code.slice(at, at + 4)).toEqual([":run_with_passphrase", powershellStep(backupCode)[0], 'set "BV_RC=!errorlevel!"', "goto :eof"]);
@@ -1592,7 +1592,7 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
   });
 
   it("the steps are in the spec's order, and the two program calls match restore.sh's (no --user, no --no-deps; the restore container is named)", () => {
-    // Ruling R27: the check and the restore are the first and second call of ONE PowerShell step, with
+    // The check and the restore are the first and second call of ONE PowerShell step, with
     // :prepare_phase (confirm, stop, snapshot, recovery file) run by that step in between, in a child cmd.exe.
     const order = [
       'if not exist "backups\\restore-*-RECOVERY.txt" goto :no_recovery_pending',
@@ -1724,8 +1724,8 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
     expect(powershellStep(code)[0]).toContain("$b.WaitForExit(); if ($b.ExitCode -ne 0) { exit 1 } };");
   });
 
-  it("R24: the database is put back only when the marker exists; an uploads folder that is not there to look into rolls NOTHING back; the uploads go first; the marker is cleared last", () => {
-    // The gate, in the order it is evaluated: complete < started < unknown (a missing uploads folder; Task 7 re-review item 3).
+  it("the database is put back only when the marker exists; an uploads folder that is not there to look into rolls NOTHING back; the uploads go first; the marker is cleared last", () => {
+    // The gate, in the order it is evaluated: complete < started < unknown (a missing uploads folder).
     const at = code.indexOf('set "BV_STATE=untouched"');
     expect(code.slice(at, at + 8)).toEqual([
       'set "BV_STATE=untouched"',
@@ -1755,7 +1755,7 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
       `${psql} -d postgres -c "DROP DATABASE IF EXISTS blackvault_rollback WITH (FORCE)" -c "CREATE DATABASE blackvault_rollback OWNER blackvault" 1>&2`,
       `${psql} -d blackvault_rollback --single-transaction -f - < "!BV_DB_SNAPSHOT!" >nul`,
       `${psql} -d postgres -c "DROP DATABASE IF EXISTS blackvault WITH (FORCE)" -c "ALTER DATABASE blackvault_rollback RENAME TO blackvault" 1>&2`,
-      `${container} sqlite /bv-backups/!BV_DB_SNAPSHOT_NAME! /app/data/vault.db /app/uploads !BV_STAMP! 1>&2`, // the script refuses unless the marker exists (R28)
+      `${container} sqlite /bv-backups/!BV_DB_SNAPSHOT_NAME! /app/data/vault.db /app/uploads !BV_STAMP! 1>&2`, // the script refuses unless the marker exists
       ":rolled_back",
       'if not "!BV_STATE!"=="started" goto :marker_cleared',
       `${container} clear-marker /app/uploads !BV_STAMP! 1>&2`,
@@ -1770,12 +1770,12 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
     expect(fs.readFileSync(path.join(ROOT, ".gitattributes"), "utf8")).toContain("scripts/snapshot-restore.sh text eol=lf");
   });
 
-  it("R25: the recovery file is written before the restore, deleted on success and after a good rollback, kept and shown after a failed one; it holds restore.sh's steps", () => {
+  it("the recovery file is written before the restore, deleted on success and after a good rollback, kept and shown after a failed one; it holds restore.sh's steps", () => {
     const write = code.slice(code.indexOf(":write_recovery"), code.indexOf(":old_marker_named"));
     const text = write.filter((l) => l.startsWith('>>"!BV_RECOVERY!" echo')).map((l) => l.slice('>>"!BV_RECOVERY!" echo'.length).replace(/^[. ]/, ""));
     expect(text).toContain("  docker stop !BV_CONTAINER!");
     expect(text).toContain("  docker ps -a --filter name=!BV_CONTAINER!");
-    // Task 7 re-review, new breakage 1: step 3 is ONE command line joined with && (written ^&^& for echo),
+    // Step 3 is ONE command line joined with && (written ^&^& for echo),
     // so clear-marker runs only if every part before it worked - and the text says so in words.
     const up = "!BV_RB! uploads /app/uploads !BV_STAMP! !BV_UPLOADS_ARG!";
     const clear = "!BV_RB! clear-marker /app/uploads !BV_STAMP!";
@@ -1795,7 +1795,7 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
     expect(text.filter((x) => x.includes("only if every part before it worked, so the marker is cleared"))).toHaveLength(2);
     expect(text.filter((x) => x.includes("never run its last part by"))).toHaveLength(2);
     expect(text.join("\n")).not.toContain("Run every line, in this order");
-    // R28: the three states, looked up first; the sentence that was false after a finished restore is gone.
+    // The three states, looked up first; the sentence that was false after a finished restore is gone.
     expect(text.indexOf("  !BV_RB! state /app/uploads !BV_STAMP!")).toBeGreaterThan(0);
     expect(text.indexOf("  !BV_RB! state /app/uploads !BV_STAMP!")).toBeLessThan(text.indexOf("  !BV_RB! uploads /app/uploads !BV_STAMP! !BV_UPLOADS_ARG!"));
     for (const word of ["   complete   ", "   started    ", "   untouched  "]) expect(text.some((l) => l.startsWith(word))).toBe(true);
