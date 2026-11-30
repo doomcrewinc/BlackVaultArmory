@@ -57,20 +57,21 @@ export async function POST(
       updateData.batteryType = batteryType;
     }
 
-    const [log] = await prisma.$transaction([
-      prisma.batteryChangeLog.create({
+    const log = await prisma.$transaction(async (tx) => {
+      const created = await tx.batteryChangeLog.create({
         data: {
           accessoryId: id,
           changedAt: changeDateOnly,
           batteryType: batteryType ?? accessory.batteryType ?? null,
           notes: notes ?? null,
         },
-      }),
-      prisma.accessory.update({
+      });
+      await tx.accessory.update({
         where: { id },
         data: updateData,
-      }),
-    ]);
+      });
+      return created;
+    });
 
     revalidateDashboardData();
 

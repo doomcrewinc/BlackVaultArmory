@@ -35,25 +35,24 @@ export async function POST(
       );
     }
 
-    const previousCount = accessory.roundCount;
-    const newCount = previousCount + rounds;
-
-    // Use a transaction to atomically update roundCount and create the log
-    const [updatedAccessory, log] = await prisma.$transaction([
-      prisma.accessory.update({
+    // An atomic increment, with the count before derived from the result, so
+    // two logs posted at once both count; the log commits with the update.
+    const { updatedAccessory, log } = await prisma.$transaction(async (tx) => {
+      const updated = await tx.accessory.update({
         where: { id },
-        data: { roundCount: newCount },
-      }),
-      prisma.roundCountLog.create({
+        data: { roundCount: { increment: rounds } },
+      });
+      const created = await tx.roundCountLog.create({
         data: {
           accessoryId: id,
           roundsAdded: rounds,
-          previousCount,
-          newCount,
+          previousCount: updated.roundCount - rounds,
+          newCount: updated.roundCount,
           sessionNote: note ?? null,
         },
-      }),
-    ]);
+      });
+      return { updatedAccessory: updated, log: created };
+    });
 
     return NextResponse.json(
       {
