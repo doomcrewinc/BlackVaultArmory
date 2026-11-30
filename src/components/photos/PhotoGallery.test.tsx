@@ -18,6 +18,8 @@ vi.mock("./CapturePassDialog", () => ({
 }));
 
 import { PhotoGallery } from "./PhotoGallery";
+import { RemoveImageButton } from "@/components/shared/RemoveImageButton";
+import { announceMainPictureChanged } from "@/lib/photos/client-constants";
 
 function dto(id: string, over: Record<string, unknown> = {}) {
   return {
@@ -293,5 +295,41 @@ describe("PhotoGallery full picture", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close", hidden: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("PhotoGallery and the page's Remove image", () => {
+  it("drops the Main badge as soon as Remove image un-marks a gallery photo", async () => {
+    let main = true;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE" && url.startsWith("/api/images/delete")) {
+        main = false;
+        return { ok: true, status: 200, json: async () => ({ success: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ photos: [dto("p1", { isMain: main })] }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <>
+        <RemoveImageButton filename="p1.jpg" entityType="firearm" entityId="f1" onSuccess={() => {}} />
+        <PhotoGallery entityType="firearm" entityId="f1" />
+      </>,
+    );
+    expect(await screen.findByText("Main")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Remove image/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(screen.queryByText("Main")).toBeNull());
+  });
+
+  it("ignores a main-picture change on another item", async () => {
+    const fetchMock = stubFetch([dto("p1", { isMain: true })]);
+    render(<PhotoGallery entityType="firearm" entityId="f1" />);
+    await screen.findByText("Main");
+    const loads = fetchMock.mock.calls.length;
+    announceMainPictureChanged({ entityType: "firearm", entityId: "other" });
+    announceMainPictureChanged({ entityType: "accessory", entityId: "f1" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock.mock.calls.length).toBe(loads);
   });
 });

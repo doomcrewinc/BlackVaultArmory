@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { announceMainPictureChanged } from "@/lib/photos/client-constants";
 
 interface Props {
   filename: string;
@@ -24,6 +25,8 @@ export function RemoveImageButton({ filename, entityType, entityId, onSuccess }:
       { method: "DELETE" }
     );
     if (res.ok) {
+      // The main picture may have been a gallery photo: its gallery drops the Main badge.
+      announceMainPictureChanged({ entityType, entityId });
       if (onSuccess) {
         onSuccess();
       } else {

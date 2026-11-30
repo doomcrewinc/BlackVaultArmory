@@ -6,7 +6,9 @@ import { Camera, Loader2, Smartphone, Upload, X } from "lucide-react";
 import type { PhotoDto } from "@/lib/photos/store";
 import {
   announceItemAttachmentsChanged,
+  ITEM_MAIN_PICTURE_CHANGED,
   MAX_PHOTO_LABEL_LENGTH,
+  type ItemAttachmentsChange,
   photoFileError,
   type PhotoEntityType,
 } from "@/lib/photos/client-constants";
@@ -77,6 +79,22 @@ export function PhotoGallery({
   }, [entityType, entityId]);
 
   useEffect(() => loadPhotos(), [loadPhotos]);
+
+  // Removing the main picture on the page, outside the gallery, changes which photo is Main.
+  useEffect(() => {
+    let cancelLoad: (() => void) | undefined;
+    function onChanged(e: Event) {
+      const detail = (e as CustomEvent<ItemAttachmentsChange>).detail;
+      if (detail?.entityType !== entityType || detail.entityId !== entityId) return;
+      cancelLoad?.();
+      cancelLoad = loadPhotos();
+    }
+    window.addEventListener(ITEM_MAIN_PICTURE_CHANGED, onChanged);
+    return () => {
+      window.removeEventListener(ITEM_MAIN_PICTURE_CHANGED, onChanged);
+      cancelLoad?.();
+    };
+  }, [entityType, entityId, loadPhotos]);
 
   const closePhoneDialog = useCallback(() => {
     setPhoneOpen(false);

@@ -44,6 +44,13 @@ export function announceItemAttachmentsChanged(detail: ItemAttachmentsChange): v
   window.dispatchEvent(new CustomEvent<ItemAttachmentsChange>(ITEM_ATTACHMENTS_CHANGED, { detail }));
 }
 
+/** Fired on `window` when something outside the gallery changed an item's main picture. */
+export const ITEM_MAIN_PICTURE_CHANGED = "bv:item-main-picture-changed";
+
+export function announceMainPictureChanged(detail: ItemAttachmentsChange): void {
+  window.dispatchEvent(new CustomEvent<ItemAttachmentsChange>(ITEM_MAIN_PICTURE_CHANGED, { detail }));
+}
+
 /** Returns an error message for a file that cannot be a photo, else null. */
 export function photoFileError(file: { type: string; size: number }): string | null {
   if (!file.type.startsWith("image/")) {
