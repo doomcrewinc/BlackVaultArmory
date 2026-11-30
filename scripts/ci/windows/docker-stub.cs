@@ -36,15 +36,23 @@
 //                            for the container log the scripts read the
 //                            first-time setup token from. Unset => the generic
 //                            "[stub] ..." line, which holds no token.
-//   BV_STUB_HEALTH           what a plain `compose ps` reports for the app:
-//                            "unhealthy" => "Up 4 seconds (unhealthy)",
-//                            "starting" => "Up 4 seconds (health: starting)",
-//                            "restarting" => "Restarting (1) 3 seconds ago",
-//                            "exited" => "Exited (1) 3 seconds ago",
-//                            "missing" => no line at all (no container),
-//                            "queryfail" => an error on stderr and exit 1
-//                            (Compose 2.20 rejects the --format template),
-//                            unset => "Up 4 seconds (healthy)".
+//   BV_STUB_HEALTH           the app container the health wait sees:
+//                            `compose ps -a -q blackvault` lists its id, and
+//                            `docker inspect --format` on it prints
+//                            "unhealthy" => "running unhealthy False",
+//                            "starting" => "running starting False",
+//                            "restarting" => "restarting none False",
+//                            "exited" => "exited none False",
+//                            unset => "running healthy False";
+//                            "missing" => `ps` lists no app container,
+//                            "queryfail" => `ps` prints an error on stderr
+//                            and exits 1 (Docker does not answer).
+//                            `ps --format` always fails, as on Compose 2.20.
+//   BV_STUB_ONEOFF           "1": `ps -a -q` also lists a `docker compose
+//                            run` container, first; inspect prints
+//                            "running none True" for it.
+//   BV_STUB_INSPECT_FAIL     "1": `docker inspect --format` exits 1 and
+//                            prints nothing.
 //   BV_STUB_PROBE_ANSWER     what `compose run ... --probe
 //                            ...` prints on stdout (OLD / NEW / NEITHER).
 //                            Checked independently of BV_STUB_FAIL_ON, so a
@@ -163,6 +171,11 @@ using System.IO;
 
 internal static class DockerStub
 {
+    // The ids `compose ps -a -q blackvault` lists: the app's container and,
+    // with BV_STUB_ONEOFF=1, a `docker compose run` one before it.
+    private const string AppId = "bvapp0000001";
+    private const string OneOffId = "bvrun0000001";
+
     private static int Main(string[] args)
     {
         string joined = string.Join(" ", args);
@@ -206,6 +219,31 @@ internal static class DockerStub
             {
                 Console.Error.WriteLine("Error: No such image: " + (args.Length > 2 ? args[2] : ""));
                 return 1;
+            }
+            // The health wait: `docker inspect --format <template> <ids>`
+            // prints "<state> <health> <one-off>" per container (the
+            // template is BV_HEALTH_FORMAT in scripts/compose-provider.sh).
+            if (args.Length > 3 &&
+                string.Equals(args[0], "inspect", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(args[1], "--format", StringComparison.OrdinalIgnoreCase))
+            {
+                if (Environment.GetEnvironmentVariable("BV_STUB_INSPECT_FAIL") == "1")
+                {
+                    Console.Error.WriteLine("Error: No such object");
+                    return 1;
+                }
+                string appHealth = Environment.GetEnvironmentVariable("BV_STUB_HEALTH");
+                string app = "running healthy";
+                if (appHealth == "unhealthy") app = "running unhealthy";
+                if (appHealth == "starting") app = "running starting";
+                if (appHealth == "restarting") app = "restarting none";
+                if (appHealth == "exited") app = "exited none";
+                for (int i = 3; i < args.Length; i++)
+                {
+                    if (args[i] == OneOffId) Console.WriteLine("running none True");
+                    if (args[i] == AppId) Console.WriteLine(app + " False");
+                }
+                return 0;
             }
             Console.WriteLine("[stub] docker " + joined);
             return 0;
@@ -386,11 +424,19 @@ internal static class DockerStub
                 }
                 return 0;
             }
-            // install.bat / update.bat read the health word in parentheses.
+            // Like Docker Compose 2.20, the oldest supported: a Go template
+            // after `ps --format` is refused.
+            if (Array.IndexOf(args, "--format") >= 0)
+            {
+                Console.Error.WriteLine("format value \"{{.Status}}\" could not be parsed");
+                return 1;
+            }
+            // install.bat / update.bat ask `ps -a -q blackvault` for the
+            // container ids, then `docker inspect` them (see below).
             string health = Environment.GetEnvironmentVariable("BV_STUB_HEALTH");
             if (health == "queryfail")
             {
-                Console.Error.WriteLine("format value \"{{.Status}}\" could not be parsed");
+                Console.Error.WriteLine("Cannot connect to the Docker daemon");
                 return 1;
             }
             // BV_STUB_PS_FAIL_FILE: a file holding how many more times this
@@ -400,17 +446,11 @@ internal static class DockerStub
             if (!string.IsNullOrEmpty(failFile) && File.Exists(failFile) && int.TryParse(File.ReadAllText(failFile).Trim(), out failsLeft) && failsLeft > 0)
             {
                 File.WriteAllText(failFile, (failsLeft - 1).ToString());
-                Console.Error.WriteLine("format value \"{{.Status}}\" could not be parsed");
+                Console.Error.WriteLine("Cannot connect to the Docker daemon");
                 return 1;
             }
-            if (health == "missing") return 0;
-            if (health == "restarting") { Console.WriteLine("Restarting (1) 3 seconds ago"); return 0; }
-            if (health == "exited") { Console.WriteLine("Exited (1) 3 seconds ago"); return 0; }
-            string healthText = "(healthy)";
-            if (health == "unhealthy") healthText = "(unhealthy)";
-            if (health == "starting") healthText = "(health: starting)";
-            Console.WriteLine("NAME                STATUS");
-            Console.WriteLine("blackvault-app      Up 4 seconds " + healthText);
+            if (Environment.GetEnvironmentVariable("BV_STUB_ONEOFF") == "1") Console.WriteLine(OneOffId);
+            if (health != "missing") Console.WriteLine(AppId);
             return 0;
         }
 

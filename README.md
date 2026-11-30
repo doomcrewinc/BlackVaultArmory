@@ -2079,7 +2079,9 @@ and `update` before the build; with a key file in place that line is not looked 
 **2. "NOT healthy", and exit code 1.** After starting the container, `install` and `update` wait up
 to two minutes for its health check. Only `healthy` counts as success; otherwise the summary box
 says `BlackVault was started, but is NOT healthy.` or `Update applied - app NOT healthy.` and
-points at the logs. The exit code then depends on what `docker compose ps` reports:
+points at the logs. The scripts find the container with `docker compose ps -a -q blackvault` and
+read its state and health with `docker inspect`, which every supported Docker Compose (v2.20 and
+newer) answers. The exit code then depends on what they report:
 
 | The container | Exit code |
 |---|---|
@@ -2087,7 +2089,7 @@ points at the logs. The exit code then depends on what `docker compose ps` repor
 | is `unhealthy` when the two minutes are over | 1 |
 | is seen restarting, exited, or not there three times (the wait ends early) | 1 |
 | is still starting when the two minutes are over | 0, with a warning: a slow first start is not a failure |
-| cannot be asked about: the status query itself fails every time | 0, with the same warning |
+| cannot be asked about: Docker does not answer the query, every time | 0, with the same warning |
 
 A container that keeps restarting is what the app's own refusals to start look like (item 3
 below, two encryption keys, no public URL): the reason is in `docker compose logs blackvault`.
@@ -2096,11 +2098,6 @@ between two restarts the container reads as "starting", and one that runs for te
 more before it stops is restarted at once, so the wait can end with "did not become healthy
 within two minutes" and exit code 0. After that warning, look at the log before you trust the
 install.
-
-The status query uses an option Docker Compose accepts from v2.21. On v2.20, the oldest version
-BlackVault supports, the query fails: the scripts then wait the two minutes, print the warning
-and exit 0 whatever the container is doing (as they did before this release). Everything else
-works on v2.20; check the app yourself with `docker compose ps`.
 
 A cron job or a script that calls the updater should check the exit code. (Re-running
 `install` over an install that is already configured only starts it and does not wait.)

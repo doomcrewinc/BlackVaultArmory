@@ -918,13 +918,15 @@ Assert ($r.Output -notmatch "WXYZ-2345-6789-ABCD") "no token shown without the c
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------- health-wait scenarios
-# The health wait reads the Status column of `docker compose ps`. Only the
-# word healthy in parentheses is success: "(unhealthy)" holds the letters
-# "healthy" too. BV_STUB_HEALTH picks what the stub reports. `timeout /t`
-# fails at once under a redirected stdin, so the 60 polls take seconds.
+# The health wait asks `docker compose ps -a -q blackvault` for the app
+# container's id and reads its state and health with `docker inspect`. Only
+# the health word healthy is success. BV_STUB_HEALTH picks what the stub
+# reports; like Docker Compose 2.20 the stub refuses `ps --format`. `timeout
+# /t` fails at once under a redirected stdin, so the 60 polls take seconds.
 function Get-HealthPolls([pscustomobject]$Result) {
-  return ([regex]::Matches($Result.StubLog, "(?m)^compose ps --format")).Count
+  return ([regex]::Matches($Result.StubLog, "(?m)^compose ps -a -q blackvault")).Count
 }
+$HealthInspect = "inspect --format {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels ``com.docker.compose.oneoff``}}"
 
 # ---------------------------------------------------------------- scenario H1
 Write-Scenario "install.bat - the container is unhealthy: not reported as running, says unhealthy, exit code 1"
@@ -957,6 +959,8 @@ $d = New-Sandbox "h3"
 $r = Invoke-Bat -Dir $d -Script "install.bat" -Answers @("", "", "https://vault.example.com", "", "", "2")
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
 Assert ((Get-HealthPolls $r) -eq 1) "one poll was enough (got $(Get-HealthPolls $r))"
+Assert ($r.StubLog -notmatch "(?m)^compose ps --format") "never asked ps for a --format template (Compose 2.20 refuses one)"
+Assert (@($r.StubLog -split "`r?`n" | Where-Object { $_ -eq "$HealthInspect bvapp0000001" }).Count -eq 1) "inspected the container by the id ps gave, with the template of scripts/compose-provider.sh"
 Assert ($r.Output -match "BlackVault is running\.") "says it is running"
 Assert ($r.Output -match "BlackVault is ready") "says it is ready"
 Assert ($r.Output -notmatch "NOT healthy") "no not-healthy heading"
@@ -1029,8 +1033,7 @@ foreach ($state in @("restarting", "exited", "missing")) {
 }
 
 # ---------------------------------------------------------------- scenario H8
-# Docker Compose 2.20, the oldest version supported, rejects the --format
-# template of the status query. A query that FAILS says nothing about the
+# Docker may not answer. A query that FAILS says nothing about the
 # container: it is not "missing", it is not counted, and the wait goes on.
 Write-Scenario "install.bat / update.bat - the status query itself fails every time: the full wait, the 'did not become healthy' warning, exit code 0, and the setup token is still shown"
 $d = New-Sandbox "h8"
@@ -1064,6 +1067,37 @@ $r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("") -EnvVars @{ "BV_S
 Assert ($r.ExitCode -eq 0) "update.bat: exits 0 (got $($r.ExitCode))"
 Assert ((Get-HealthPolls $r) -eq 6) "update.bat: five failed queries, then the one that answered (got $(Get-HealthPolls $r))"
 Assert ($r.Output -match "Status:\s+running") "update.bat: the status line says running"
+Show-EvidenceIfFailed $r
+
+# ---------------------------------------------------------------- scenario H9
+# `ps -a` also lists `docker compose run` containers. Only the one whose
+# one-off label is False is the app; a running one-off says nothing about it.
+Write-Scenario "install.bat / update.bat - a 'docker compose run' container listed before the app is ignored: the app's own unhealthy state decides, exit code 1"
+$d = New-Sandbox "h9"
+$r = Invoke-Bat -Dir $d -Script "install.bat" -Answers @("", "", "https://vault.example.com", "", "", "2") -EnvVars @{ "BV_STUB_ONEOFF" = "1"; "BV_STUB_HEALTH" = "unhealthy" }
+Assert ($r.ExitCode -eq 1) "install.bat: exits 1 (got $($r.ExitCode))"
+Assert (@($r.StubLog -split "`r?`n" | Where-Object { $_ -eq "$HealthInspect bvrun0000001 bvapp0000001" }).Count -gt 0) "install.bat: inspected both ids ps listed"
+Assert ($r.Output -match "WARNING: the BlackVault container is unhealthy") "install.bat: the app's state, not the one-off's"
+Show-EvidenceIfFailed $r
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("") -EnvVars @{ "BV_STUB_ONEOFF" = "1"; "BV_STUB_HEALTH" = "missing" }
+Assert ($r.ExitCode -eq 1) "update.bat, only a one-off: exits 1 (got $($r.ExitCode))"
+Assert ((Get-HealthPolls $r) -eq 3) "update.bat, only a one-off: three polls (got $(Get-HealthPolls $r))"
+Assert ($r.Output -match "no running BlackVault container was found") "update.bat, only a one-off: no app container"
+Show-EvidenceIfFailed $r
+
+# ---------------------------------------------------------------- scenario H10
+Write-Scenario "install.bat / update.bat - docker inspect fails every time: not a sighting, the full wait, the 'did not become healthy' warning, exit code 0"
+$d = New-Sandbox "h10"
+$r = Invoke-Bat -Dir $d -Script "install.bat" -Answers @("", "", "https://vault.example.com", "", "", "2") -EnvVars @{ "BV_STUB_INSPECT_FAIL" = "1" }
+Assert ($r.ExitCode -eq 0) "install.bat: exits 0 (got $($r.ExitCode))"
+Assert ((Get-HealthPolls $r) -eq 60) "install.bat: polled the full 60 times (got $(Get-HealthPolls $r))"
+Assert ($r.Output -match "WARNING: BlackVault did not become healthy within two minutes") "install.bat: the warning"
+Assert ($r.Output -notmatch "no running BlackVault container") "install.bat: a failed inspect is not taken for a missing container"
+Show-EvidenceIfFailed $r
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("") -EnvVars @{ "BV_STUB_INSPECT_FAIL" = "1" }
+Assert ($r.ExitCode -eq 0) "update.bat: exits 0 (got $($r.ExitCode))"
+Assert ((Get-HealthPolls $r) -eq 60) "update.bat: polled the full 60 times (got $(Get-HealthPolls $r))"
+Assert ($r.Output -match "Status:\s+did not become healthy within two minutes") "update.bat: the status line"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------ spent setup-token scenarios

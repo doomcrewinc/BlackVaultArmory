@@ -55,8 +55,9 @@ function copyTree(dest: string, files = TREE) {
 }
 
 /**
- * The docker stub. `compose version --short` → 2.30.1; `compose ps` →
- * BV_STUB_PS_STATUS (default: healthy); `compose exec -T db pg_dump` → a fake dump; the rotation CLI
+ * The docker stub. `compose version --short` → 2.30.1; `compose ps -a -q
+ * blackvault` → the app container's id, and `inspect --format` on it →
+ * BV_STUB_HEALTH (default: running healthy); `compose exec -T db pg_dump` → a fake dump; the rotation CLI
  * (rotate-key.sh) exits BV_STUB_ROTATE_EXIT (default 0) and its --probe
  * prints BV_STUB_PROBE (default OLD); BV_STUB_FAIL_ON=<word>
  * fails any call containing that word. `compose up -d` with no service (the
@@ -81,15 +82,31 @@ case "$*" in
   *"rotate-encryption-key.mjs --probe"*) echo "\${BV_STUB_PROBE:-OLD}" ;;
   *"rotate-encryption-key.mjs"*) [ -n "$BV_STUB_ROTATE_STDERR" ] && echo "$BV_STUB_ROTATE_STDERR" >&2; exit "\${BV_STUB_ROTATE_EXIT:-0}" ;;
   "compose version --short") echo 2.30.1 ;;
-  "compose ps"*)
-    # BV_STUB_PS_FAIL=always: the query itself fails every time (Compose 2.20 rejects the Go template).
+  # The query of the older update.sh in scripts/fixtures (Compose 2.21+
+  # answers it). The current scripts never send it.
+  "compose ps --format {{"*) echo "Up 3 seconds (healthy)" ;;
+  "compose ps -a -q blackvault")
+    # BV_STUB_PS_FAIL=always: the query itself fails every time (Docker does not answer).
     # BV_STUB_PS_FAIL_FILE: a file holding how many more times it fails before it answers.
-    if [ "\${BV_STUB_PS_FAIL:-}" = always ]; then echo 'format value "{{.Status}}" could not be parsed' >&2; exit 1; fi
+    if [ "\${BV_STUB_PS_FAIL:-}" = always ]; then echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
     if [ -n "\${BV_STUB_PS_FAIL_FILE:-}" ] && [ -s "\$BV_STUB_PS_FAIL_FILE" ]; then
       left=$(cat "\$BV_STUB_PS_FAIL_FILE")
-      if [ "\$left" -gt 0 ]; then echo $((left - 1)) > "\$BV_STUB_PS_FAIL_FILE"; echo 'format value "{{.Status}}" could not be parsed' >&2; exit 1; fi
+      if [ "\$left" -gt 0 ]; then echo $((left - 1)) > "\$BV_STUB_PS_FAIL_FILE"; echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
     fi
-    echo "\${BV_STUB_PS_STATUS-Up 3 seconds (healthy)}" ;;
+    # BV_STUB_ONEOFF=1: a \`docker compose run\` container is listed first.
+    [ "\${BV_STUB_ONEOFF:-}" = 1 ] && echo bvrun0000001
+    # BV_STUB_HEALTH set and empty: no blackvault container.
+    if [ -z "\${BV_STUB_HEALTH+set}" ] || [ -n "\$BV_STUB_HEALTH" ]; then echo bvapp0000001; fi ;;
+  "inspect --format "*)
+    # BV_HEALTH_FORMAT (scripts/compose-provider.sh): "<state> <health> <one-off>".
+    # BV_STUB_HEALTH: the service container's "<state> <health>" (default: running healthy).
+    [ "\${BV_STUB_INSPECT_FAIL:-}" = 1 ] && { echo 'Error: No such object' >&2; exit 1; }
+    for id in "\$@"; do
+      case "\$id" in
+        bvrun0000001) echo "running none True" ;;
+        bvapp0000001) echo "\${BV_STUB_HEALTH-running healthy} False" ;;
+      esac
+    done ;;
   "compose logs"*) [ -n "\${BV_STUB_LOGS_FILE:-}" ] && cat "\$BV_STUB_LOGS_FILE" ;;
   "compose exec -T db pg_dump"*) echo "-- stub pg_dump of blackvault" ;;
   "compose up -d")
@@ -332,13 +349,79 @@ describe("install.sh", () => {
 });
 
 /**
- * The health wait reads the Status column of `docker compose ps`:
- * "Up 2 minutes (healthy)", "(unhealthy)" or "(health: starting)". `sleep` is
- * stubbed so the full 60-poll wait runs in no time.
+ * The health wait finds the app container with `docker compose ps -a -q
+ * blackvault` and reads its state and health with `docker inspect`
+ * (BV_STUB_HEALTH: "running healthy", "running unhealthy", "running
+ * starting", "restarting none", ...). No `ps --format` template is sent:
+ * Docker Compose 2.20, the oldest supported, refuses one. `sleep` is stubbed
+ * so the full 60-poll wait runs in no time.
  */
 describe("health wait: only the status word healthy is success", () => {
   const stubSleep = () => fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const polls = (c: string) => callLines(c).filter((l) => l.startsWith("compose ps")).length;
+
+  it.each([
+    ["install.sh", INSTALL_ANSWERS],
+    ["update.sh", "\n"],
+  ])("%s: asks Compose only for the container id (no --format template, which Compose 2.20 refuses), then docker inspect on that id, not on a container name", (script, answers) => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    const r = run(dir, script, answers);
+    expect(r.code, r.out).toBe(0);
+    const lines = callLines(r.calls);
+    expect(lines.filter((l) => l.startsWith("compose ps"))).toEqual(["compose ps -a -q blackvault"]);
+    expect(lines.filter((l) => l.startsWith("inspect"))).toEqual([
+      "inspect --format {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}} bvapp0000001",
+    ]);
+    expect(r.out).not.toContain("did not become healthy");
+  });
+
+  it.each([
+    ["install.sh", INSTALL_ANSWERS],
+    ["update.sh", "\n"],
+  ])("%s: a `docker compose run` container listed first is not the app: its state is ignored", (script, answers) => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    stubSleep();
+    // The one-off is "running none True"; the app is unhealthy.
+    const r = run(dir, script, answers, { BV_STUB_ONEOFF: "1", BV_STUB_HEALTH: "running unhealthy" });
+    expect(r.code, r.out).toBe(1);
+    expect(callLines(r.calls)).toContain(
+      "inspect --format {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}} bvrun0000001 bvapp0000001",
+    );
+    expect(r.out).toMatch(/unhealthy/i);
+  });
+
+  it.each([
+    ["install.sh", INSTALL_ANSWERS],
+    ["update.sh", "\n"],
+  ])("%s: only a `docker compose run` container is there: no app container, a failed start after three sightings", (script, answers) => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    stubSleep();
+    const r = run(dir, script, answers, { BV_STUB_ONEOFF: "1", BV_STUB_HEALTH: "" });
+    expect(r.code, r.out).toBe(1);
+    expect(polls(r.calls)).toBe(3);
+    expect(r.out).toContain("no running BlackVault container");
+  });
+
+  it.each([
+    ["install.sh", INSTALL_ANSWERS],
+    ["update.sh", "\n"],
+  ])("%s: docker inspect fails every time: not counted as a sighting, the full wait, the warning, exit 0", (script, answers) => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    stubSleep();
+    const r = run(dir, script, answers, { BV_STUB_INSPECT_FAIL: "1" });
+    expect(r.code, r.out).toBe(0);
+    expect(polls(r.calls)).toBe(60);
+    expect(r.out).toContain("did not become healthy within two minutes");
+    expect(r.out).not.toContain("no running BlackVault container");
+  });
 
   it.each([
     ["install.sh", INSTALL_ANSWERS],
@@ -348,7 +431,7 @@ describe("health wait: only the status word healthy is success", () => {
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
     stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_PS_STATUS: "Up 2 minutes (unhealthy)" });
+    const r = run(dir, script, answers, { BV_STUB_HEALTH: "running unhealthy" });
     // A cron job or a calling script must see the failure; the summary and
     // the log hint are still printed first.
     expect(r.code, r.out).toBe(1);
@@ -370,7 +453,7 @@ describe("health wait: only the status word healthy is success", () => {
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
     stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_PS_STATUS: "Up 2 minutes (health: starting)" });
+    const r = run(dir, script, answers, { BV_STUB_HEALTH: "running starting" });
     expect(r.code, r.out).toBe(0);
     expect(polls(r.calls)).toBe(60);
     expect(r.out).toContain("did not become healthy");
@@ -385,18 +468,19 @@ describe("health wait: only the status word healthy is success", () => {
   // leave the container restarting over and over: neither unhealthy nor
   // starting. That is a failed start, seen after a few polls, not a slow one.
   it.each([
-    ["install.sh", "Restarting (1) 2 seconds ago", INSTALL_ANSWERS, "keeps restarting"],
-    ["update.sh", "Restarting (1) 2 seconds ago", "\n", "keeps restarting"],
-    ["install.sh", "Exited (1) 5 seconds ago", INSTALL_ANSWERS, "has exited"],
-    ["update.sh", "Exited (1) 5 seconds ago", "\n", "has exited"],
+    ["install.sh", "restarting none", INSTALL_ANSWERS, "keeps restarting"],
+    ["update.sh", "restarting none", "\n", "keeps restarting"],
+    ["install.sh", "exited none", INSTALL_ANSWERS, "has exited"],
+    ["update.sh", "exited none", "\n", "has exited"],
+    ["update.sh", "dead none", "\n", "has exited"],
     ["install.sh", "", INSTALL_ANSWERS, "no running BlackVault container"],
     ["update.sh", "", "\n", "no running BlackVault container"],
-  ])("%s: status %j is a failed start: the wait ends after three sightings, the output says so and names the log command, exit 1", (script, status, answers, words) => {
+  ])("%s: state %j is a failed start: the wait ends after three sightings, the output says so and names the log command, exit 1", (script, status, answers, words) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
     stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_PS_STATUS: status });
+    const r = run(dir, script, answers, { BV_STUB_HEALTH: status });
     expect(r.code, r.out).toBe(1);
     expect(polls(r.calls)).toBe(3);
     expect(r.out).toContain(words);
@@ -409,7 +493,7 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).not.toContain("did not become healthy");
   });
 
-  // Docker Compose 2.20, the documented minimum, rejects `ps --format '{{.Status}}'`.
+  // Docker may not answer at all.
   // A query that FAILS says nothing about the container: it is not "missing".
   it.each([
     ["install.sh", INSTALL_ANSWERS],
@@ -447,12 +531,12 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).toMatch(script === "install.sh" ? /BlackVault is running\./ : /Status:\s+running/);
   });
 
-  it("a status with no health word at all (an image without a health check) is still the old outcome: the full wait, a warning, exit 0", () => {
+  it("a running container with no health check (an image without one) is still the old outcome: the full wait, a warning, exit 0", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     sqliteInstall(dir);
     stubSleep();
-    const r = run(dir, "update.sh", "\n", { BV_STUB_PS_STATUS: "Up 2 minutes" });
+    const r = run(dir, "update.sh", "\n", { BV_STUB_HEALTH: "running none" });
     expect(r.code, r.out).toBe(0);
     expect(polls(r.calls)).toBe(60);
     expect(r.out).toContain("did not become healthy");

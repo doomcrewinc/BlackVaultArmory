@@ -238,34 +238,67 @@ check_postgres_env() {
   return 1
 }
 
-# State of the blackvault container, read from the Status column of
-# `docker compose ps`:
-#   healthy     "Up 2 minutes (healthy)"
-#   unhealthy   "Up 2 minutes (unhealthy)"
-#   starting    "Up 3 seconds (health: starting)"
-#   restarting  "Restarting (1) 4 seconds ago": the app stopped and Docker is
-#               starting it again (restart: unless-stopped)
-#   exited      "Exited (1) 4 seconds ago"
-#   missing     the query worked and nothing is listed: no running container
-#   unknown     the query itself failed. That says nothing about the
-#               container, and is never taken for "missing": Docker Compose
-#               2.20, the oldest version supported, does not accept the
-#               --format template (2.21 does), and Docker may not answer
-# and nothing for any other text (a running container that reports no health).
-# Needs $COMPOSE. install.bat and update.bat mirror it in :health_status.
+# The docker inspect template container_health reads, one line per container:
+# "<state> <health> <one-off>", e.g. "running healthy False". <health> is
+# "none" for a container without a health check; <one-off> is the
+# com.docker.compose.oneoff label, True for a `docker compose run` container.
+# The label name is a Go raw string (backticks), so the template holds no
+# quote. install.bat and update.bat use the same template.
+# shellcheck disable=SC2016 # the backticks are the template's, not the shell's
+BV_HEALTH_FORMAT='{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}}'
+
+# State of the blackvault container. `docker compose ps -a -q blackvault`
+# gives its id, and `docker inspect` its state and health: both answer on
+# every Docker Compose this project supports (2.20 rejects a
+# `docker compose ps --format` template). The id is asked for, not the
+# container name, because a docker-compose.override.yml can rename it. -a
+# also lists a stopped container, and one-off ones (`docker compose run`):
+# the service's own is the one labelled com.docker.compose.oneoff False.
+#   healthy     running, and its health check passes
+#   unhealthy   running, and its health check fails
+#   starting    running, and its health check has not passed yet
+#   restarting  the app stopped and Docker is starting it again (restart:
+#               unless-stopped)
+#   exited      stopped (exited or dead)
+#   missing     the queries worked and there is no blackvault container
+#   unknown     a query itself failed. That says nothing about the
+#               container, and is never taken for "missing": Docker may not
+#               answer
+# and nothing for any other state (running without a health check, created,
+# paused). Needs $COMPOSE. install.bat and update.bat mirror it in
+# :health_status.
 container_health() {
-  local status
-  if ! status=$($COMPOSE ps --format '{{.Status}}' blackvault 2>/dev/null); then
+  local ids info state health line_state line_health line_oneoff
+  if ! ids=$($COMPOSE ps -a -q blackvault 2>/dev/null); then
     echo "unknown"
     return 0
   fi
-  case "$status" in
-    *"(healthy)"*) echo "healthy" ;;
-    *"(unhealthy)"*) echo "unhealthy" ;;
-    *"(health: starting)"*) echo "starting" ;;
-    Restarting*) echo "restarting" ;;
-    Exited*) echo "exited" ;;
-    "") echo "missing" ;;
+  if [ -z "$ids" ]; then
+    echo "missing"
+    return 0
+  fi
+  # A container removed between the two queries fails the inspect; the
+  # others are still printed.
+  # shellcheck disable=SC2086 # one id per word
+  info=$(docker inspect --format "$BV_HEALTH_FORMAT" $ids 2>/dev/null) || true
+  state=""
+  while read -r line_state line_health line_oneoff; do
+    if [ "$line_oneoff" = "False" ]; then
+      state=$line_state
+      health=$line_health
+      break
+    fi
+  done <<< "$info"
+  case "$state" in
+    "") if [ -n "$info" ]; then echo "missing"; else echo "unknown"; fi ;;
+    restarting) echo "restarting" ;;
+    exited | dead) echo "exited" ;;
+    running)
+      case "$health" in
+        healthy | unhealthy | starting) echo "$health" ;;
+        *) ;;
+      esac
+      ;;
     *) ;;
   esac
   return 0
