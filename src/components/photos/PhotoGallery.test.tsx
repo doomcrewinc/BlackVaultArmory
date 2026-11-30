@@ -277,23 +277,24 @@ describe("PhotoGallery full picture", () => {
     opener.focus();
     fireEvent.click(opener);
 
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveAttribute("aria-modal", "true");
+    const dialog = screen.getByRole("dialog", { name: "Top" });
     expect(within(dialog).getByRole("img")).toHaveAttribute("src", "/uploads/images/photos/p1.jpg");
 
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
-  it("closes on a click outside the picture but not on the picture", async () => {
+  it("closes on a press outside the picture but not on the picture", async () => {
     stubFetch([dto("p1")]);
     render(<PhotoGallery entityType="gear" entityId="g1" />);
     fireEvent.click(await screen.findByRole("button", { name: /open picture/i }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("img"));
+    // Radix starts listening for presses outside on the next tick.
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.pointerDown(within(dialog).getByRole("img"));
     expect(screen.getByRole("dialog")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close", hidden: true }));
+    fireEvent.pointerDown(screen.getByTestId("photo-overlay-backdrop"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

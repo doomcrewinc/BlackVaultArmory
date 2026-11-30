@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 
 const qr = vi.hoisted(() => ({ toDataURL: vi.fn(async () => "data:image/png;base64,QR") }));
 vi.mock("qrcode", () => ({ toDataURL: qr.toDataURL, default: { toDataURL: qr.toDataURL } }));
@@ -171,9 +172,61 @@ describe("CapturePassDialog, creating the pass and its address", () => {
   it("has an accessible dialog frame", async () => {
     stubFetch({});
     await open();
-    const dialog = screen.getByRole("dialog", { name: "Continue on phone" });
-    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByRole("dialog", { name: "Continue on phone" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close dialog" })).toBeInTheDocument();
+  });
+});
+
+describe("CapturePassDialog, keyboard focus", () => {
+  it("moves focus into the dialog and keeps it there", async () => {
+    stubFetch({});
+    render(
+      <>
+        <button type="button">behind</button>
+        <CapturePassDialog entityType="firearm" entityId="f1" onClose={vi.fn()} />
+      </>,
+    );
+    await advance(0);
+    const dialog = screen.getByRole("dialog", { name: "Continue on phone" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Tab from the last control wraps to the first, Shift+Tab from the first to the last.
+    const tabbable = Array.from(dialog.querySelectorAll<HTMLElement>("button:not([disabled])"));
+    const [first, last] = [tabbable[0], tabbable.at(-1)!];
+    act(() => last.focus());
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    // Focus that leaves the dialog is brought back.
+    act(() => screen.getByRole("button", { name: "behind", hidden: true }).focus());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("gives focus back to what opened it when it closes", async () => {
+    stubFetch({});
+    function Host() {
+      const [shown, setShown] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setShown(true)}>
+            Continue on phone
+          </button>
+          {shown && <CapturePassDialog entityType="firearm" entityId="f1" onClose={() => setShown(false)} />}
+        </>
+      );
+    }
+    render(<Host />);
+    const opener = screen.getByRole("button", { name: "Continue on phone" });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    await advance(0);
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await advance(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 });
 
@@ -375,13 +428,10 @@ describe("CapturePassDialog, ending and leaving", () => {
     expect(calls(fetchMock, (_u, m) => m === "DELETE")).toBe(0);
   });
 
-  it("closes the dialog but not the pass when the backdrop is clicked", async () => {
+  it("closes the dialog but not the pass on a press outside it", async () => {
     const fetchMock = stubFetch({});
     const onClose = await open();
-    const backdrop = screen.getByRole("button", { name: "Close", hidden: true });
-    expect(backdrop.tagName).toBe("BUTTON");
-    expect(backdrop).toHaveAttribute("type", "button");
-    fireEvent.click(backdrop);
+    fireEvent.pointerDown(screen.getByTestId("capture-pass-backdrop"));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(calls(fetchMock, (_u, m) => m === "DELETE")).toBe(0);
   });

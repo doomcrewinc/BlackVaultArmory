@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, FileText, Loader2, X } from "lucide-react";
+import { useReturnFocus } from "@/components/shared/useReturnFocus";
 import { UNREACHABLE_MESSAGE } from "@/lib/capture/pass-url";
 import type { PhotoEntityType } from "@/lib/photos/client-constants";
 import { useCapturePass } from "./useCapturePass";
@@ -18,7 +20,11 @@ function clock(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** A QR code and link for a short-lived pass that lets a phone add to one item. */
+/**
+ * A QR code and link for a short-lived pass that lets a phone add to one
+ * item. A modal dialog: focus is kept inside, Escape and a press outside close
+ * it (the pass stays open), and focus goes back to what opened it.
+ */
 export function CapturePassDialog({ entityType, entityId, onClose }: Props) {
   const pass = useCapturePass(entityType, entityId);
   // The image is stored with the URL it encodes, so it is only shown for that URL.
@@ -26,14 +32,7 @@ export function CapturePassDialog({ entityType, entityId, onClose }: Props) {
   const [copied, setCopied] = useState(false);
   const url = pass.link?.reachable && !pass.ended ? pass.link.url : null;
   const qr = url && qrImage?.url === url ? qrImage.data : "";
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const returnFocus = useReturnFocus();
 
   useEffect(() => {
     if (!url) return;
@@ -90,25 +89,26 @@ export function CapturePassDialog({ entityType, entityId, onClose }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-[500] flex items-center justify-center p-4">
-      <button
-        type="button"
-        aria-label="Close"
-        tabIndex={-1}
-        onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/60"
-      />
-      <dialog
-        open
-        aria-modal="true"
-        aria-label="Continue on phone"
-        className="relative inset-auto m-0 block h-auto w-full max-w-sm max-h-[90svh] overflow-y-auto space-y-4 rounded-lg border border-vault-border bg-vault-surface p-5 text-inherit"
-      >
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay data-testid="capture-pass-backdrop" className="fixed inset-0 z-[500] bg-black/60" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          onCloseAutoFocus={returnFocus}
+          className="fixed left-1/2 top-1/2 z-[500] w-[calc(100%-2rem)] max-w-sm max-h-[90svh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto space-y-4 rounded-lg border border-vault-border bg-vault-surface p-5 outline-none"
+        >
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-vault-text">Continue on phone</h2>
-          <button type="button" onClick={onClose} aria-label="Close dialog" className="text-vault-text-faint hover:text-vault-text">
-            <X className="h-4 w-4" />
-          </button>
+          <Dialog.Title className="text-sm font-semibold text-vault-text">Continue on phone</Dialog.Title>
+          <Dialog.Close asChild>
+            <button type="button" aria-label="Close dialog" className="text-vault-text-faint hover:text-vault-text">
+              <X className="h-4 w-4" />
+            </button>
+          </Dialog.Close>
         </div>
 
         {pass.error && <p role="alert" className="text-sm text-[#E53935]">{pass.error}</p>}
@@ -210,7 +210,8 @@ export function CapturePassDialog({ entityType, entityId, onClose }: Props) {
             Try again
           </button>
         )}
-      </dialog>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
