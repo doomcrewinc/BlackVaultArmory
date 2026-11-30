@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   updateMany: vi.fn(),
   create: vi.fn(),
+  deleteMany: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -28,6 +29,7 @@ function row(over: Record<string, unknown> = {}) {
     entityType: "gear",
     entityId: "g1",
     createdById: "u1",
+    sessionId: "s1",
     expiresAt: later,
     closedAt: null,
     uploadCount: 0,
@@ -53,6 +55,9 @@ describe("findPass", () => {
     ["the creator is disabled", { createdBy: { displayName: "A", username: "a", disabledAt: earlier } }, "closed"],
     ["closed and expired and full", { closedAt: earlier, expiresAt: earlier, uploadCount: 50 }, "closed"],
     ["expired and full", { expiresAt: earlier, uploadCount: 50 }, "expired"],
+    ["its session has ended (signed out)", { sessionId: null }, "signed_out"],
+    ["signed out and expired", { sessionId: null, expiresAt: earlier }, "signed_out"],
+    ["closed and signed out", { sessionId: null, closedAt: earlier }, "closed"],
   ])("when %s the reason is %s", async (_label, over, reason) => {
     mocks.findUnique.mockResolvedValue(row(over));
     expect(await findPass("raw", NOW)).toEqual({ ok: false, reason });
@@ -80,7 +85,7 @@ describe("createPass", () => {
     mocks.findMany.mockResolvedValue([{ id: "old1" }, { id: "old2" }]);
     mocks.updateMany.mockResolvedValue({ count: 2 });
     mocks.create.mockResolvedValue({ id: "p9" });
-    const tx = { capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create } };
+    const tx = { capturePass: { findMany: mocks.findMany, updateMany: mocks.updateMany, create: mocks.create, deleteMany: mocks.deleteMany } };
     mocks.transaction.mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => await fn(tx));
 
     const out = await createPass({ entityType: "kit", entityId: "k1", createdById: "u1", sessionId: "s1", now: NOW });
@@ -103,7 +108,7 @@ describe("slots and closing", () => {
     mocks.updateMany.mockResolvedValue({ count });
     expect(await takeSlot("p1", NOW)).toBe(expected);
     expect(mocks.updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "p1", closedAt: null, expiresAt: { gt: NOW }, uploadCount: { lt: PASS_MAX_UPLOADS } },
+      where: { id: "p1", closedAt: null, sessionId: { not: null }, expiresAt: { gt: NOW }, uploadCount: { lt: PASS_MAX_UPLOADS } },
       data: { uploadCount: { increment: 1 } },
     });
   });

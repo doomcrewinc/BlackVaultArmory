@@ -5,7 +5,7 @@ import { mkdirSync, rmSync } from "node:fs";
 /**
  * Capture-pass slots and lifecycle against REAL databases: two uploads racing for the last
  * slot of a pass store exactly one, a second pass for an item closes the first, and removing
- * the creating session removes the pass.
+ * the creating session ends the pass.
  *
  * SQLite always runs: a throw-away database migrated with `prisma migrate deploy`, once with
  * the shipped `connection_limit=1` client and once with a pooled client where two connections
@@ -32,7 +32,7 @@ vi.mock("@/lib/prisma", async () => {
 
 import type { PrismaClient } from "@prisma/client";
 import * as prismaModule from "@/lib/prisma";
-import { PASS_MAX_UPLOADS, closePass, createPass, findPass, returnSlot, takeSlot } from "./pass";
+import { PASS_MAX_UPLOADS, PASS_ROW_RETENTION_DAYS, closePass, createPass, findLivePass, findPass, returnSlot, takeSlot } from "./pass";
 
 const holder = (prismaModule as unknown as { __holder: { current: PrismaClient } }).__holder;
 const PG_URL = process.env.BV_TEST_POSTGRES_URL;
@@ -104,10 +104,45 @@ function suite(getClient: () => PrismaClient) {
     expect((await row(pass.id)).uploadCount).toBe(0);
   });
 
-  it("deleting the creating session deletes the pass", async () => {
+  it("signing out (deleting the creating session) ends the pass but keeps it, so its link reads as signed out", async () => {
     const pass = await open();
     await getClient().session.delete({ where: { id: pass.sessionId } });
-    expect(await findPass(pass.token, NOW)).toBeNull();
+    expect((await row(pass.id)).sessionId).toBeNull();
+    expect(await findPass(pass.token, NOW)).toEqual({ ok: false, reason: "signed_out" });
+    expect(await takeSlot(pass.id, NOW)).toBe(false);
+  });
+
+  it(`making a pass removes ended passes older than ${PASS_ROW_RETENTION_DAYS} days, of any item, and keeps the rest`, async () => {
+    const first = await open("item-1");
+    const DAY = 24 * 60 * MINUTE;
+    const old = (days: number) => new Date(NOW.getTime() - days * DAY);
+    const base = { createdById: first.userId, entityType: "gear", uploadCount: 0 };
+    await getClient().capturePass.createMany({
+      data: [
+        { ...base, id: "gone-expired", tokenHash: "h1", entityId: "item-9", createdAt: old(31), expiresAt: old(31) },
+        { ...base, id: "gone-closed", tokenHash: "h2", entityId: "item-8", createdAt: old(40), expiresAt: old(40), closedAt: old(40) },
+        { ...base, id: "kept-recent", tokenHash: "h3", entityId: "item-7", createdAt: old(29), expiresAt: old(29) },
+      ],
+    });
+    await createPass({ entityType: "gear", entityId: "item-2", createdById: first.userId, sessionId: first.sessionId, now: NOW });
+    const ids = (await getClient().capturePass.findMany({ select: { id: true } })).map((r) => r.id);
+    expect(ids).not.toContain("gone-expired");
+    expect(ids).not.toContain("gone-closed");
+    expect(ids).toContain("kept-recent");
+    expect(ids).toContain(first.id);
+    expect(ids).toHaveLength(3);
+  });
+
+  it("findLivePass finds the pass that still takes uploads, and none once it is closed, expired or signed out", async () => {
+    const pass = await open("item-1");
+    expect(await findLivePass("gear", "item-1", NOW)).toMatchObject({ id: pass.id, createdById: pass.userId });
+    expect(await findLivePass("gear", "item-2", NOW)).toBeNull();
+    expect(await findLivePass("gear", "item-1", new Date(NOW.getTime() + 16 * MINUTE))).toBeNull();
+    await getClient().session.delete({ where: { id: pass.sessionId } });
+    expect(await findLivePass("gear", "item-1", NOW)).toBeNull();
+    const again = await open("item-3");
+    await closePass(again.id, NOW);
+    expect(await findLivePass("gear", "item-3", NOW)).toBeNull();
   });
 
   it("a disabled creator reads as closed", async () => {

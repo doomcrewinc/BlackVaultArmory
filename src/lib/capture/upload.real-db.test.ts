@@ -35,6 +35,7 @@ import { withAudit } from "@/lib/audit/extension";
 import { withEncryption } from "@/lib/encryption/extension";
 import { PASS_MAX_UPLOADS, createPass } from "./pass";
 import { handleCaptureUpload } from "./upload";
+import { passArrivals } from "./arrivals";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -133,6 +134,19 @@ function suite(getBase: () => PrismaClient, getApp: () => PrismaClient) {
     expect(event).toMatchObject({ entityId: photo.id, actorId: pass.userId, actorName: "Ann (@ann)", actorIp: "10.2.0.1" });
   });
 
+  it("every audit entry of an upload names the pass it came through, never its token", async () => {
+    const pass = await open();
+    const res = await handleCaptureUpload(uploadRequest(pass.token, { kind: "photo" }), pass.token);
+    expect(res.status).toBe(201);
+    // The photo's CREATE and the item's UPDATE (its first photo becomes the main picture).
+    const rows = await getBase().auditEvent.findMany({ where: { action: { in: ["CREATE", "UPDATE"] } } });
+    expect(rows.map((r) => `${r.action} ${r.entityType}`).sort()).toEqual(["CREATE Photo", "UPDATE Gear"]);
+    for (const row of rows) {
+      expect(JSON.parse(row.changes ?? "{}")).toMatchObject({ capturePassId: pass.id });
+      expect(row.changes).not.toContain(pass.token);
+    }
+  });
+
   it("paperwork on an ammo pass creates a Document with ammoStockId set, audited under the creator", async () => {
     const pass = await open("ammo");
     const res = await handleCaptureUpload(uploadRequest(pass.token, { kind: "paperwork", docType: "RECEIPT" }), pass.token);
@@ -148,7 +162,38 @@ function suite(getBase: () => PrismaClient, getApp: () => PrismaClient) {
     expect(doc.name).toMatch(/^Receipt \d{4}-\d{2}-\d{2}$/);
     const [event] = await events("Document");
     expect(event).toMatchObject({ entityId: doc.id, actorId: pass.userId });
+    expect(JSON.parse(event.changes ?? "{}")).toMatchObject({ capturePassId: pass.id });
     expect(readdirSync(`${ctx.uploads}/documents`)).toHaveLength(1);
+  });
+
+  it("the pass's arrivals are what came through it: not paperwork or photos added on the computer, nor another pass's", async () => {
+    const pass = await open();
+    const photoRes = await handleCaptureUpload(uploadRequest(pass.token, { kind: "photo" }), pass.token);
+    const paperRes = await handleCaptureUpload(uploadRequest(pass.token, { kind: "paperwork", docType: "RECEIPT" }), pass.token);
+    const fromPass = { photo: (await photoRes.json()).id, doc: (await paperRes.json()).id };
+
+    // Added on the computer while the pass is open.
+    await getBase().document.create({ data: { name: "Manual", type: "OTHER", fileUrl: "/api/files/documents/x.pdf", gearId: pass.gearId } });
+    await getBase().photo.create({ data: { fileName: "c".repeat(32) + ".jpg", mimeType: "image/jpeg", fileSize: 1, width: 1, height: 1, gearId: pass.gearId } });
+    // Through another pass for the same item.
+    const other = await createPass({ entityType: "gear", entityId: pass.gearId, createdById: pass.userId, sessionId: pass.sessionId });
+    await handleCaptureUpload(uploadRequest(other.token, { kind: "paperwork", docType: "OTHER" }), other.token);
+
+    const arrived = await passArrivals({ id: pass.id, entityType: "gear", entityId: pass.gearId });
+    expect(arrived.photos.map((p) => p.id)).toEqual([fromPass.photo]);
+    expect(arrived.documents.map((d) => d.id)).toEqual([fromPass.doc]);
+  });
+
+  it("after the computer signs out, the link answers 410 signed out, not 404 not valid", async () => {
+    const pass = await open();
+    await getBase().session.delete({ where: { id: pass.sessionId } });
+    const res = await handleCaptureUpload(uploadRequest(pass.token, { kind: "photo" }), pass.token);
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({
+      reason: "signed_out",
+      error: "This pass ended when its account signed out on the computer. Make a new one there.",
+    });
+    expect(await getBase().photo.count()).toBe(0);
   });
 
   it("a rejected picture gives the slot back and leaves no row", async () => {

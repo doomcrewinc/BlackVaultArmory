@@ -37,6 +37,13 @@ export type AuditStore = {
   inner?: boolean;
   /** Row-level auditing off (restore, maintenance scripts). Copied into every transaction opened inside. */
   suppress?: boolean;
+  /**
+   * Where the changes in this context came from, added to the `changes` of
+   * every row-level entry recorded in it (an upload through a phone capture
+   * pass records `{ capturePassId }`). Copied into every transaction opened
+   * inside. Never a secret: it is stored in clear.
+   */
+  origin?: Readonly<Record<string, string>>;
 };
 
 export const auditStorage = new AsyncLocalStorage<AuditStore>();

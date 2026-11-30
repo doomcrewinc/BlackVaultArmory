@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import type { PhotoDto } from "@/lib/photos/store";
 import { PhotoOverlay } from "./PhotoOverlay";
 
@@ -19,13 +20,13 @@ const photo: PhotoDto = {
 
 afterEach(cleanup);
 
+/** Radix registers its outside-click and focus handlers on the next tick. */
+const tick = () => act(async () => await new Promise((r) => setTimeout(r, 0)));
+
 describe("PhotoOverlay", () => {
-  it("is a native modal dialog named by the label", () => {
+  it("is a modal dialog named by the label", () => {
     render(<PhotoOverlay photo={photo} onClose={vi.fn()} />);
-    const dialog = screen.getByRole("dialog", { name: "left side" });
-    expect(dialog.tagName).toBe("DIALOG");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(screen.getByRole("dialog", { name: "left side" })).toBeTruthy();
   });
 
   it("focuses the close button", () => {
@@ -33,35 +34,68 @@ describe("PhotoOverlay", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close picture" }));
   });
 
-  it("has a real button as the backdrop, and clicking it closes", () => {
+  it("keeps Tab inside the dialog", async () => {
+    render(
+      <>
+        <button type="button">behind</button>
+        <PhotoOverlay photo={photo} onClose={vi.fn()} />
+      </>,
+    );
+    await tick();
+    const close = screen.getByRole("button", { name: "Close picture" });
+    expect(document.activeElement).toBe(close);
+    // Focus that leaves the dialog is brought back.
+    act(() => screen.getByRole("button", { name: "behind", hidden: true }).focus());
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("gives focus back to what opened it", async () => {
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            open
+          </button>
+          {open && <PhotoOverlay photo={photo} onClose={() => setOpen(false)} />}
+        </>
+      );
+    }
+    render(<Host />);
+    const opener = screen.getByRole("button", { name: "open" });
+    opener.focus();
+    fireEvent.click(opener);
+    await tick();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close picture" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await tick();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("closes on a press on the dark area around the picture", async () => {
     const onClose = vi.fn();
     render(<PhotoOverlay photo={photo} onClose={onClose} />);
-    const backdrop = screen.getByRole("button", { name: "Close", hidden: true });
-    expect(backdrop.tagName).toBe("BUTTON");
-    expect(backdrop.getAttribute("type")).toBe("button");
-    expect(backdrop.getAttribute("tabindex")).toBe("-1");
-    fireEvent.click(backdrop);
+    await tick();
+    fireEvent.pointerDown(screen.getByTestId("photo-overlay-backdrop"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("lets a click on the dark area reach the backdrop: the dialog ignores the pointer, its content does not", () => {
-    render(<PhotoOverlay photo={photo} onClose={vi.fn()} />);
-    expect(screen.getByRole("dialog").classList.contains("pointer-events-none")).toBe(true);
-    expect(screen.getByRole("img", { name: "left side" }).classList.contains("pointer-events-auto")).toBe(true);
-    expect(screen.getByRole("button", { name: "Close picture" }).classList.contains("pointer-events-auto")).toBe(true);
-  });
-
-  it("does not close when the picture is clicked", () => {
+  it("does not close when the picture is pressed", async () => {
     const onClose = vi.fn();
     render(<PhotoOverlay photo={photo} onClose={onClose} />);
-    fireEvent.click(screen.getByRole("img", { name: "left side" }));
+    await tick();
+    const img = screen.getByRole("img", { name: "left side" });
+    fireEvent.pointerDown(img);
+    fireEvent.click(img);
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("closes on Escape and on the close button", () => {
+  it("closes on Escape and on the close button", async () => {
     const onClose = vi.fn();
     render(<PhotoOverlay photo={photo} onClose={onClose} />);
-    fireEvent.keyDown(document, { key: "Escape" });
+    await tick();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Close picture" }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });

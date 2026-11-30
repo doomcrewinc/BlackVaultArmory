@@ -4,8 +4,15 @@ import type { PhotoEntityType } from "@/lib/photos/owner";
 
 export const PASS_TTL_MS = 15 * 60_000;
 export const PASS_MAX_UPLOADS = 50;
+/**
+ * How long an ended pass's row is kept, so its link can still say it has
+ * ended. Making a pass removes the older ones; after that the link reads as
+ * not valid.
+ */
+export const PASS_ROW_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60_000;
 
-export type PassEndReason = "expired" | "closed" | "full";
+export type PassEndReason = "expired" | "closed" | "signed_out" | "full";
 
 export type OpenPass = {
   id: string;
@@ -17,7 +24,12 @@ export type OpenPass = {
   uploadCount: number;
 };
 
-/** Closes any open pass for the item, creates a new one. Returns the raw token once and the ids of the passes it closed. */
+/**
+ * Closes any open pass for the item, creates a new one, and removes the rows
+ * of passes, of any item, that expired more than PASS_ROW_RETENTION_DAYS ago
+ * (every pass has expired by then, closed or not). Returns the raw token once
+ * and the ids of the passes it closed.
+ */
 export async function createPass(opts: {
   entityType: PhotoEntityType;
   entityId: string;
@@ -30,6 +42,8 @@ export async function createPass(opts: {
   const expiresAt = new Date(now.getTime() + PASS_TTL_MS);
   // Interactive form: queries built outside a transaction would not run on its connection.
   const { pass, closedPassIds } = await prisma.$transaction(async (tx) => {
+    const cutoff = new Date(now.getTime() - PASS_ROW_RETENTION_DAYS * DAY_MS);
+    await tx.capturePass.deleteMany({ where: { expiresAt: { lt: cutoff } } });
     const where = { entityType: opts.entityType, entityId: opts.entityId, closedAt: null };
     const closed = await tx.capturePass.findMany({ where, select: { id: true } });
     await tx.capturePass.updateMany({ where, data: { closedAt: now } });
@@ -49,12 +63,37 @@ export async function createPass(opts: {
   return { id: pass.id, token, expiresAt, closedPassIds };
 }
 
-/** Why a pass no longer takes uploads, or null while it is open. `closed` outranks `expired`, which outranks `full`. */
+/** The newest pass for the item that still takes uploads, or null. */
+export async function findLivePass(
+  entityType: PhotoEntityType,
+  entityId: string,
+  now: Date = new Date(),
+): Promise<{ id: string; createdById: string; expiresAt: Date } | null> {
+  return prisma.capturePass.findFirst({
+    where: {
+      entityType,
+      entityId,
+      closedAt: null,
+      sessionId: { not: null },
+      expiresAt: { gt: now },
+      uploadCount: { lt: PASS_MAX_UPLOADS },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, createdById: true, expiresAt: true },
+  });
+}
+
+/**
+ * Why a pass no longer takes uploads, or null while it is open. `closed`
+ * outranks `signed_out` (the session that opened it has ended, which nulls
+ * `sessionId`), which outranks `expired`, which outranks `full`.
+ */
 export function endReason(
-  pass: { closedAt: Date | null; expiresAt: Date; uploadCount: number },
+  pass: { closedAt: Date | null; sessionId: string | null; expiresAt: Date; uploadCount: number },
   now: Date = new Date(),
 ): PassEndReason | null {
   if (pass.closedAt) return "closed";
+  if (pass.sessionId === null) return "signed_out";
   if (pass.expiresAt <= now) return "expired";
   if (pass.uploadCount >= PASS_MAX_UPLOADS) return "full";
   return null;
@@ -89,7 +128,7 @@ export async function findPass(
 /** Atomically takes one upload slot. false when the pass is no longer open or is full. */
 export async function takeSlot(passId: string, now: Date = new Date()): Promise<boolean> {
   const { count } = await prisma.capturePass.updateMany({
-    where: { id: passId, closedAt: null, expiresAt: { gt: now }, uploadCount: { lt: PASS_MAX_UPLOADS } },
+    where: { id: passId, closedAt: null, sessionId: { not: null }, expiresAt: { gt: now }, uploadCount: { lt: PASS_MAX_UPLOADS } },
     data: { uploadCount: { increment: 1 } },
   });
   return count === 1;

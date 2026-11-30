@@ -293,6 +293,9 @@ model Document {
   deletedAt   DateTime?
   // A label of the item it belonged to, e.g. "Firearm: Glock 19".
   deletedFrom String?
+  // The capture pass it arrived through, when it came from a phone. No
+  // relation: passes are not in backups.
+  capturePassId String?
 
   @@index([firearmId])
   @@index([accessoryId])
@@ -695,6 +698,8 @@ model Photo {
   // The account that added it. No relation: accounts are not in backups.
   createdById String?
   viaPass     Boolean    @default(false)
+  // The capture pass it arrived through. No relation: passes are not in backups.
+  capturePassId String?
   createdAt   DateTime   @default(now())
 
   @@index([firearmId])
@@ -714,8 +719,10 @@ model CapturePass {
   entityId    String
   createdById String
   createdBy   User      @relation("CapturePassIssuer", fields: [createdById], references: [id], onDelete: Cascade)
-  sessionId   String
-  session     Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  // Null once the session that opened it has ended (signed out): the pass is
+  // then ended, and kept so its link can say so.
+  sessionId   String?
+  session     Session?  @relation(fields: [sessionId], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   expiresAt   DateTime
   closedAt    DateTime?

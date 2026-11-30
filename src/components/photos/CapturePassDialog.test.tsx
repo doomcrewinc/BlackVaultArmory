@@ -2,11 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 
 const qr = vi.hoisted(() => ({ toDataURL: vi.fn(async () => "data:image/png;base64,QR") }));
 vi.mock("qrcode", () => ({ toDataURL: qr.toDataURL, default: { toDataURL: qr.toDataURL } }));
 
 import { CapturePassDialog } from "./CapturePassDialog";
+import { forgetShownPasses } from "./useCapturePass";
 
 const NOW = new Date("2026-10-04T12:00:00.000Z");
 const TOKEN_PATH = "/capture/tok123";
@@ -92,6 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetShownPasses();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -106,7 +109,7 @@ describe("CapturePassDialog, creating the pass and its address", () => {
     expect(qr.toDataURL).toHaveBeenCalledWith(LAN + TOKEN_PATH, expect.objectContaining({ width: 200 }));
     expect(screen.getByText(LAN + TOKEN_PATH)).toBeInTheDocument();
     expect(screen.getByAltText(/qr code/i)).toHaveAttribute("src", "data:image/png;base64,QR");
-    expect(screen.getByText("The pass stays open until it expires or you close it.")).toBeInTheDocument();
+    expect(screen.getByText(/^The pass stays open until it expires or you close it\./)).toBeInTheDocument();
   });
 
   it("uses the public URL from a loopback origin when direct access is off", async () => {
@@ -169,9 +172,123 @@ describe("CapturePassDialog, creating the pass and its address", () => {
   it("has an accessible dialog frame", async () => {
     stubFetch({});
     await open();
-    const dialog = screen.getByRole("dialog", { name: "Continue on phone" });
-    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByRole("dialog", { name: "Continue on phone" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close dialog" })).toBeInTheDocument();
+  });
+});
+
+describe("CapturePassDialog, keyboard focus", () => {
+  it("moves focus into the dialog and keeps it there", async () => {
+    stubFetch({});
+    render(
+      <>
+        <button type="button">behind</button>
+        <CapturePassDialog entityType="firearm" entityId="f1" onClose={vi.fn()} />
+      </>,
+    );
+    await advance(0);
+    const dialog = screen.getByRole("dialog", { name: "Continue on phone" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Tab from the last control wraps to the first, Shift+Tab from the first to the last.
+    const tabbable = Array.from(dialog.querySelectorAll<HTMLElement>("button:not([disabled])"));
+    const [first, last] = [tabbable[0], tabbable.at(-1)!];
+    act(() => last.focus());
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    // Focus that leaves the dialog is brought back.
+    act(() => screen.getByRole("button", { name: "behind", hidden: true }).focus());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("gives focus back to what opened it when it closes", async () => {
+    stubFetch({});
+    function Host() {
+      const [shown, setShown] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setShown(true)}>
+            Continue on phone
+          </button>
+          {shown && <CapturePassDialog entityType="firearm" entityId="f1" onClose={() => setShown(false)} />}
+        </>
+      );
+    }
+    render(<Host />);
+    const opener = screen.getByRole("button", { name: "Continue on phone" });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    await advance(0);
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await advance(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+});
+
+describe("CapturePassDialog, reopening", () => {
+  const posts = (m: ReturnType<typeof stubFetch>) => calls(m, (u, method) => u === "/api/capture-passes" && method === "POST");
+  const postBodies = (m: ReturnType<typeof stubFetch>) =>
+    m.mock.calls.filter(([u, i]) => u === "/api/capture-passes" && i?.method === "POST").map(([, i]) => JSON.parse(String(i!.body)));
+
+  it("shows the same pass, link and time left when reopened while it is open, and makes no new one", async () => {
+    const fetchMock = stubFetch({});
+    await open();
+    await advance(60_000);
+    cleanup();
+
+    await open();
+    expect(posts(fetchMock)).toBe(1);
+    expect(calls(fetchMock, (_u, m) => m === "DELETE")).toBe(0);
+    expect(screen.getByText(LAN + TOKEN_PATH)).toBeInTheDocument();
+    expect(screen.getByRole("timer")).toHaveTextContent("14:00");
+    // What has arrived is listed at once, not after the next interval.
+    expect(polls(fetchMock)).toBe(20 + 1);
+  });
+
+  it("makes a new pass when reopened after the pass ended", async () => {
+    const fetchMock = stubFetch({});
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Close pass" }));
+    await advance(0);
+    cleanup();
+    await open();
+    expect(posts(fetchMock)).toBe(2);
+  });
+
+  it("New link ends the open pass and shows a new one", async () => {
+    const fetchMock = stubFetch({});
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "New link" }));
+    await advance(0);
+    expect(postBodies(fetchMock)).toEqual([
+      { entityType: "firearm", entityId: "f1" },
+      { entityType: "firearm", entityId: "f1", replace: true },
+    ]);
+  });
+
+  it("says so when the item already has an open link it cannot show, and New link replaces it", async () => {
+    let n = 0;
+    const fetchMock = stubFetch({
+      create: () =>
+        n++ === 0
+          ? { status: 409, body: { error: "open", live: { expiresAt: new Date(NOW.getTime() + 5 * 60_000).toISOString() } } }
+          : { status: 201, body: { id: "pass1", token: "tok123", path: TOKEN_PATH, expiresAt: new Date(NOW.getTime() + 15 * 60_000).toISOString() } },
+    });
+    await open();
+    expect(screen.getByText(/already has an open phone link/)).toHaveTextContent("05:00 left");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByAltText(/qr code/i)).toBeNull();
+    expect(polls(fetchMock)).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "New link" }));
+    await advance(0);
+    expect(postBodies(fetchMock)[1]).toEqual({ entityType: "firearm", entityId: "f1", replace: true });
+    expect(screen.getByText(LAN + TOKEN_PATH)).toBeInTheDocument();
   });
 });
 
@@ -291,7 +408,7 @@ describe("CapturePassDialog, ending and leaving", () => {
     expect(screen.queryByText("Pass ended.")).toBeNull();
   });
 
-  it("New pass creates another pass", async () => {
+  it("New pass replaces the ended pass with another", async () => {
     const fetchMock = stubFetch({ poll: () => ({ body: { status: "closed", photos: [], documents: [] } }) });
     await open();
     await advance(3000);
@@ -311,13 +428,10 @@ describe("CapturePassDialog, ending and leaving", () => {
     expect(calls(fetchMock, (_u, m) => m === "DELETE")).toBe(0);
   });
 
-  it("closes the dialog but not the pass when the backdrop is clicked", async () => {
+  it("closes the dialog but not the pass on a press outside it", async () => {
     const fetchMock = stubFetch({});
     const onClose = await open();
-    const backdrop = screen.getByRole("button", { name: "Close", hidden: true });
-    expect(backdrop.tagName).toBe("BUTTON");
-    expect(backdrop).toHaveAttribute("type", "button");
-    fireEvent.click(backdrop);
+    fireEvent.pointerDown(screen.getByTestId("capture-pass-backdrop"));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(calls(fetchMock, (_u, m) => m === "DELETE")).toBe(0);
   });

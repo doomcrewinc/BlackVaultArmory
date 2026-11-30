@@ -8,7 +8,6 @@ import { detectFileSignature } from "@/lib/server/file-signatures";
 import { describeError, uploadFailureMessage } from "@/lib/photos/errors";
 import { OWNER_COLUMN, findOwnerName } from "@/lib/photos/owner";
 import { addPhoto, normaliseLabel } from "@/lib/photos/store";
-import { normaliseAddress } from "./client-address";
 import { PASS_MAX_UPLOADS, findPass, returnSlot, takeSlot, uploadCountOf, type OpenPass, type PassEndReason } from "./pass";
 import { captureThrottle } from "./throttle";
 
@@ -26,6 +25,7 @@ type DocType = keyof typeof DOC_TYPES;
 const END_MESSAGES: Record<PassEndReason, string> = {
   expired: "This pass has expired. Make a new one on the computer.",
   closed: "This pass was closed. Make a new one on the computer.",
+  signed_out: "This pass ended when its account signed out on the computer. Make a new one there.",
   full: `This pass has reached its limit of ${PASS_MAX_UPLOADS} uploads. Make a new one on the computer.`,
 };
 
@@ -36,19 +36,13 @@ export type PassFailure = {
   retryAfter?: number;
 };
 
-/** The trusted client address as a bare IP address; anything else is unknown. */
-function clientAddress(request: Request): string | null {
-  const ip = getClientIp(request);
-  return ip === null ? null : normaliseAddress(ip);
-}
-
 /** Throttles wrong tokens by client address, then resolves the pass. */
 export async function resolvePass(
   request: Request,
   rawToken: string,
 ): Promise<{ ok: true; pass: OpenPass } | PassFailure> {
   // Without a trusted address every caller would share one bucket, so no address throttle then.
-  const ip = clientAddress(request);
+  const ip = getClientIp(request);
   const key = ip === null ? null : `ip:${ip}`;
   const gate = key === null ? ({ allowed: true } as const) : captureThrottle.check(key);
   if (!gate.allowed) {
@@ -131,6 +125,7 @@ async function storePaperwork(pass: OpenPass, bytes: Buffer, parsed: Extract<Par
     type: parsed.docType,
     notes: "Added from a phone capture pass",
     owners: { [OWNER_COLUMN[pass.entityType]]: pass.entityId },
+    capturePassId: pass.id,
   });
   return doc.id;
 }
@@ -153,6 +148,7 @@ async function writeUpload(pass: OpenPass, bytes: Buffer, parsed: Parsed): Promi
     label: parsed.label,
     createdById: pass.createdById,
     viaPass: true,
+    capturePassId: pass.id,
   });
   return photo.id;
 }
@@ -199,7 +195,8 @@ async function storeUpload(
   try {
     // `async () => await`: a Prisma promise is lazy, so returning it
     // un-awaited would run it after `run` left the store.
-    const id = await auditStorage.run({ actor }, async () => await writeUpload(pass, bytes, parsed));
+    const origin = { capturePassId: pass.id };
+    const id = await auditStorage.run({ actor, origin }, async () => await writeUpload(pass, bytes, parsed));
     return { id };
   } catch (e) {
     await giveSlotBack(pass.id);
@@ -226,7 +223,7 @@ export async function handleCaptureUpload(request: Request, rawToken: string): P
     kind: "user",
     actorId: pass.createdById,
     actorName: pass.creatorName,
-    actorIp: clientAddress(request),
+    actorIp: getClientIp(request),
   };
   const stored = await storeUpload(pass, actor, bytes, parsed);
   if (stored instanceof NextResponse) return stored;

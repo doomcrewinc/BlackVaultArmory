@@ -8,22 +8,49 @@ import { isLoopbackOrigin, passUrl, type PassNetwork } from "@/lib/capture/pass-
 export const POLL_INTERVAL_MS = 3000;
 
 export type PassDocument = { id: string; name: string; type: string; createdAt: string };
-export type PassStatus = "open" | "expired" | "closed" | "full";
-type PassState = { id: string; path: string; expiresAt: number };
+export type PassStatus = "open" | "expired" | "closed" | "signed_out" | "full";
+/** `resumed`: shown again from an earlier opening of the dialog. */
+type PassState = { id: string; path: string; expiresAt: number; resumed?: boolean };
 
 export type CapturePass = {
   creating: boolean;
   error: string | null;
   link: { url: string; reachable: boolean } | null;
+  /**
+   * The item already has an open link this page cannot show (made in another
+   * tab, before a reload, or by another account): its expiry. Null otherwise.
+   */
+  openElsewhere: { expiresAt: number } | null;
+  /** Seconds until the pass shown, or the one open elsewhere, ends. */
   secondsLeft: number;
   ended: boolean;
   reconnecting: boolean;
   closing: boolean;
   photos: PhotoDto[];
   documents: PassDocument[];
+  /** Makes a pass unless the item already has an open one. */
   create: () => void;
+  /** Ends the item's open pass, if any, and makes a new one. */
+  newLink: () => void;
   close: () => void;
 };
+
+/**
+ * The pass each item's dialog showed last on this page, so reopening the
+ * dialog shows the same link and time left instead of a new pass. Kept in
+ * memory only: a reload forgets it, and the server then answers that the item
+ * already has an open link.
+ */
+const shownPasses = new Map<string, PassState>();
+
+function passKey(entityType: PhotoEntityType, entityId: string): string {
+  return `${entityType}:${entityId}`;
+}
+
+/** Forgets every remembered pass. For tests. */
+export function forgetShownPasses(): void {
+  shownPasses.clear();
+}
 
 /** What a phone needs from /api/network/local-access; null when it cannot be read. */
 async function readNetwork(): Promise<PassNetwork | null> {
@@ -43,12 +70,21 @@ async function readNetwork(): Promise<PassNetwork | null> {
   }
 }
 
-/** Creates a pass on mount, counts it down against the clock and polls what has arrived. */
+function networkFor(origin: string): Promise<PassNetwork | null> {
+  return isLoopbackOrigin(origin) ? readNetwork() : Promise.resolve(null);
+}
+
+/**
+ * Shows the item's pass: the one this page showed last while it is still
+ * open, else a new one. Counts it down against the clock and polls what has
+ * arrived.
+ */
 export function useCapturePass(entityType: PhotoEntityType, entityId: string): CapturePass {
   const [pass, setPass] = useState<PassState | null>(null);
   const [creating, setCreating] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<{ url: string; reachable: boolean } | null>(null);
+  const [openElsewhere, setOpenElsewhere] = useState<{ expiresAt: number } | null>(null);
   const [status, setStatus] = useState<PassStatus>("open");
   const [now, setNow] = useState(() => Date.now());
   const [reconnecting, setReconnecting] = useState(false);
@@ -57,6 +93,7 @@ export function useCapturePass(entityType: PhotoEntityType, entityId: string): C
   const [documents, setDocuments] = useState<PassDocument[]>([]);
   const started = useRef(false);
   const alive = useRef(true);
+  const key = passKey(entityType, entityId);
 
   useEffect(() => {
     alive.current = true;
@@ -65,57 +102,92 @@ export function useCapturePass(entityType: PhotoEntityType, entityId: string): C
     };
   }, []);
 
-  const create = useCallback(async () => {
-    setCreating(true);
-    setError(null);
-    setStatus("open");
-    setPhotos([]);
-    setDocuments([]);
-    setPass(null);
-    setLink(null);
-    try {
-      const origin = window.location.origin;
-      const [res, net] = await Promise.all([
-        fetch("/api/capture-passes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ entityType, entityId }),
-        }),
-        isLoopbackOrigin(origin) ? readNetwork() : Promise.resolve(null),
-      ]);
-      if (!alive.current) return;
-      if (res.status === 429) {
-        setError("Too many passes. Wait a minute and try again.");
-        return;
-      }
-      const data = await res.json().catch(() => null);
-      const expiresAt = new Date(data?.expiresAt).getTime();
-      if (res.ok && (typeof data?.path !== "string" || typeof data?.id !== "string" || !data.id || !Number.isFinite(expiresAt))) {
-        setError("Could not create a pass.");
-        return;
-      }
-      if (!res.ok) {
-        setError(typeof data?.error === "string" ? data.error : "Could not create a pass.");
-        return;
-      }
-      setLink(passUrl(origin, data.path, net));
+  const show = useCallback(
+    (shown: PassState, net: PassNetwork | null) => {
+      shownPasses.set(key, shown);
+      setLink(passUrl(window.location.origin, shown.path, net));
       setNow(Date.now());
-      setPass({ id: data.id, path: data.path, expiresAt });
-    } catch {
-      if (alive.current) setError("Could not create a pass.");
-    } finally {
-      if (alive.current) setCreating(false);
-    }
-  }, [entityType, entityId]);
+      setPass(shown);
+    },
+    [key],
+  );
+
+  const create = useCallback(
+    async (replace: boolean) => {
+      setCreating(true);
+      setError(null);
+      setStatus("open");
+      setPhotos([]);
+      setDocuments([]);
+      setPass(null);
+      setLink(null);
+      setOpenElsewhere(null);
+      try {
+        const origin = window.location.origin;
+        const [res, net] = await Promise.all([
+          fetch("/api/capture-passes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(replace ? { entityType, entityId, replace } : { entityType, entityId }),
+          }),
+          networkFor(origin),
+        ]);
+        if (!alive.current) return;
+        if (res.status === 429) {
+          setError("Too many passes. Wait a minute and try again.");
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (res.status === 409) {
+          const liveUntil = new Date(data?.live?.expiresAt).getTime();
+          setNow(Date.now());
+          setOpenElsewhere({ expiresAt: Number.isFinite(liveUntil) ? liveUntil : Date.now() });
+          return;
+        }
+        const expiresAt = new Date(data?.expiresAt).getTime();
+        if (res.ok && (typeof data?.path !== "string" || typeof data?.id !== "string" || !data.id || !Number.isFinite(expiresAt))) {
+          setError("Could not create a pass.");
+          return;
+        }
+        if (!res.ok) {
+          setError(typeof data?.error === "string" ? data.error : "Could not create a pass.");
+          return;
+        }
+        show({ id: data.id, path: data.path, expiresAt }, net);
+      } catch {
+        if (alive.current) setError("Could not create a pass.");
+      } finally {
+        if (alive.current) setCreating(false);
+      }
+    },
+    [entityType, entityId, show],
+  );
+
+  const resume = useCallback(
+    async (shown: PassState) => {
+      const net = await networkFor(window.location.origin);
+      if (!alive.current) return;
+      show({ ...shown, resumed: true }, net);
+      setCreating(false);
+    },
+    [show],
+  );
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void create();
-  }, [create]);
+    const shown = shownPasses.get(key);
+    const start = shown && shown.expiresAt > Date.now() ? () => resume(shown) : () => create(false);
+    void start();
+  }, [create, resume, key]);
 
-  const secondsLeft = pass ? Math.max(0, Math.ceil((pass.expiresAt - now) / 1000)) : 0;
+  const until = pass?.expiresAt ?? openElsewhere?.expiresAt ?? null;
+  const secondsLeft = until === null ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
   const ended = pass !== null && (status !== "open" || secondsLeft <= 0);
+
+  useEffect(() => {
+    if (ended && pass && shownPasses.get(key)?.id === pass.id) shownPasses.delete(key);
+  }, [ended, pass, key]);
 
   useEffect(() => {
     if (!pass || ended) return;
@@ -145,6 +217,8 @@ export function useCapturePass(entityType: PhotoEntityType, entityId: string): C
         inFlight = false;
       }
     };
+    // A pass shown again may have arrivals already: list them now, not in 3 seconds.
+    if (pass.resumed) void poll();
     const timer = setInterval(() => void poll(), POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
@@ -172,13 +246,15 @@ export function useCapturePass(entityType: PhotoEntityType, entityId: string): C
     creating,
     error,
     link,
+    openElsewhere,
     secondsLeft,
     ended,
     reconnecting,
     closing,
     photos,
     documents,
-    create: () => void create(),
+    create: () => void create(false),
+    newLink: () => void create(true),
     close: () => void close(),
   };
 }
