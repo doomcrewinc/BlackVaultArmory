@@ -232,18 +232,10 @@ check_image() {
 }
 
 # check_migrations: the app's own Prisma CLI, in a one-off container of the
-# installed image, finds no pending or failed migration.
+# installed image, finds no pending or failed migration
+# (scripts/ci/promote-migrations.sh).
 check_migrations() {
-  local out rc=0
-  out="$(timeout_for "$T_MIGRATE" sudo -u "$TEST_USER" -H bash -c \
-    "cd '$APP' && docker compose run --rm -T blackvault node node_modules/prisma/build/index.js migrate status --schema prisma/$DB/schema.prisma" \
-    2>&1)" || rc=$?
-  echo "$out" | redact | tail -n 30
-  echo "app log, migrate deploy:"
-  as_user "docker compose logs --no-color blackvault" 2>&1 | grep -iE 'migration|P30[0-9]{2}' | redact | tail -n 20 || true
-  [ "$rc" -eq 0 ] || fail "migrations: $(step_failed "prisma migrate status" "$rc" "$T_MIGRATE") (output above)"
-  has "$out" "Database schema is up to date" || fail "migrations: prisma migrate status does not say the schema is up to date"
-  echo "migrations: every migration is applied ($DB)"
+  bash "$REPO/scripts/ci/promote-migrations.sh" "$TEST_USER" "$APP" "$DB" "$T_MIGRATE" || exit 1
 }
 
 # check_health [VERSION]: /api/health answers 200, ok, and VERSION when given.
