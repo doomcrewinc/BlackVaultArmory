@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 
 /**
- * Last-admin protection against a REAL database (Review Focus #5): two admins demoting each
+ * Last-admin protection against a REAL database: two admins demoting each
  * other at the same moment must leave at least one active admin.
  *
  * SQLite always runs: a throw-away database migrated with `prisma migrate deploy`, the shipped

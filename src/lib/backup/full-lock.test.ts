@@ -106,10 +106,10 @@ describe("acquireFullBackupLock", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  // Ruling R34. Where the app does not own the lock file (a FAT disk or a share
+  // Where the app does not own the lock file (a FAT disk or a share
   // mounted for another uid), utimes with explicit times can be refused. The
   // heartbeat must still keep the lock fresh, or it looks stale after 5 minutes.
-  describe("heartbeat when utimes is refused (R34)", () => {
+  describe("heartbeat when utimes is refused", () => {
     const refuseUtimes = () =>
       vi.spyOn(fsp, "utimes").mockImplementation((async () => {
         throw Object.assign(new Error("EPERM: operation not permitted, utime"), { code: "EPERM", syscall: "utime" });
@@ -187,14 +187,14 @@ describe("acquireFullBackupLock", () => {
       expect(body().token).toBe("other");
     });
 
-    it("R12, the restart case: a LIVE pid whose heartbeat is old is reclaimed (the container restarted in place; that pid now belongs to the new server, not to a backup)", async () => {
+    it("the restart case: a LIVE pid whose heartbeat is old is reclaimed (the container restarted in place; that pid now belongs to the new server, not to a backup)", async () => {
       plant({ pid: process.ppid, startedAt: "2026-01-01T00:00:00.000Z", hostname: HOST, token: "crashed-run" }, FULL_BACKUP_LOCK_STALE_MS + 30_000);
       await acquire(dir);
       expect(body()).toMatchObject({ pid: process.pid, hostname: HOST });
       expect(body().token).not.toBe("crashed-run");
     });
 
-    it("R12: this process's OWN held lock is live only while its heartbeat is fresh too", async () => {
+    it("this process's OWN held lock is live only while its heartbeat is fresh too", async () => {
       await acquire(dir, { heartbeatMs: 60_000 });
       await expect(acquireFullBackupLock(dir)).rejects.toBeInstanceOf(FullBackupAlreadyRunningError);
       const old = new Date(Date.now() - FULL_BACKUP_LOCK_STALE_MS - 30_000);

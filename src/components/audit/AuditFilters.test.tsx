@@ -72,7 +72,7 @@ describe("AuditFilters", () => {
     expect(values.sort()).toEqual(Object.keys(ACTION_GROUPS).sort());
   });
 
-  it("includes User (security events) in the item-type filter, Title Cased like the other options (Fix round 1, item 10)", async () => {
+  it("includes User (security events) in the item-type filter, Title Cased like the other options", async () => {
     stubUsersFetch();
     render(<AuditFilters value={EMPTY_AUDIT_FILTERS} onChange={() => {}} />);
     const typeSelect = screen.getByLabelText(/item type/i);

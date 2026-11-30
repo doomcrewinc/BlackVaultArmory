@@ -121,7 +121,7 @@ async function renderLoaded() {
 }
 
 describe("Full Armory preview — plaintext warning", () => {
-  it("tells the user exports contain serial numbers in plain text (Task 8 fix round 1, M6)", async () => {
+  it("tells the user exports contain serial numbers in plain text", async () => {
     // The preview page produces the most complete plaintext artifact (the
     // rich PDF, photos and merged receipts included), reached directly by
     // URL — the config page's warning does not cover it.

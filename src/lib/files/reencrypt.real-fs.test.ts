@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import path from "node:path";
 
 /**
- * Task 8 (full-backups spec §3 "reencrypt-files"): reencryptFiles against REAL
+ * Full-backups spec §3 "reencrypt-files"): reencryptFiles against REAL
  * temp directories. The app's startup file step (runFileStartup) is called for
  * real afterwards, on a throw-away SQLite database (`connection_limit=1`),
  * to prove the app accepts the folder. The repo's own `uploads/` and

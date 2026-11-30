@@ -82,7 +82,7 @@ describe("AdminAuditPage", () => {
     expect(replace.mock.calls[0][0]).toContain("action=deletes");
   });
 
-  // Final review P3: AuditFilters used to merge each change against its
+  // AuditFilters used to merge each change against its
   // render-time `value` prop, which only catches up once the URL round-trip
   // lands. Two changes before that dropped the earlier one. In this harness
   // `replace` never changes the URL, so the prop never catches up at all:
@@ -194,7 +194,7 @@ describe("AdminAuditPage", () => {
     await waitFor(() => expect(screen.getByText(/failed to load/i)).toBeTruthy());
   });
 
-  // Fix round 1, item 3: the viewer's LOCAL day, not UTC's.
+  // The viewer's LOCAL day, not UTC's.
   describe("date filter — local day, not UTC day", () => {
     // Built from LOCAL components, so the expected instant is right in any
     // zone (the CI matrix runs Denver and Auckland) without re-implementing
@@ -252,7 +252,7 @@ describe("AdminAuditPage", () => {
     });
   });
 
-  // Fix round 1, item 8: a Load More still in flight when the filters change
+  // A Load More still in flight when the filters change
   // must not append the OLD filter's page, or overwrite `cursor` with a
   // stale value, once the NEW filter's fetch has already landed.
   it("drops a stale Load More response that resolves after the filters have already changed", async () => {

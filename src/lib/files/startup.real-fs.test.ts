@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import path from "node:path";
 
 /**
- * Task 3 (spec 3b §2 "Startup", §3 "Resume"): runFileStartup against REAL
+ * Spec 3b §2 "Startup", §3 "Resume"): runFileStartup against REAL
  * temp directories and a throw-away SQLite database (`connection_limit=1`)
  * for the Document rows and the audit event. The repo's `uploads/`,
  * `storage/` and `prisma/prisma/dev.db` are never touched: every test passes
@@ -147,7 +147,7 @@ describe("runFileStartup", () => {
     expect(readdirSync(legacy())).toEqual([]);
   });
 
-  it("Review Focus 1: a name collision keeps the destination, leaves the legacy copy and logs it", async () => {
+  it("a name collision keeps the destination, leaves the legacy copy and logs it", async () => {
     const dest = put("documents/same.pdf", encryptFile(getFieldKeys(), "same.pdf", Buffer.from("%PDF-new")));
     const destBytes = readFileSync(dest);
     const src = put("same.pdf", "%PDF-old", legacy());
@@ -159,7 +159,7 @@ describe("runFileStartup", () => {
     expect(logged() + warned()).toMatch(/already exists/);
   });
 
-  it("Review Focus 2: an EXDEV rename falls back to copy, fsync, unlink", async () => {
+  it("an EXDEV rename falls back to copy, fsync, unlink", async () => {
     const src = put("x.pdf", "%PDF-cross-device", legacy());
     const realRename = fsp.rename.bind(fsp);
     vi.spyOn(fsp, "rename").mockImplementation(async (from, to) => {
@@ -172,7 +172,7 @@ describe("runFileStartup", () => {
     expect(plain(path.join(root, "documents", "x.pdf")).toString()).toBe("%PDF-cross-device");
   });
 
-  it("Review Focus 2: a failed copy after EXDEV leaves the source intact and refuses to start, naming the file", async () => {
+  it("a failed copy after EXDEV leaves the source intact and refuses to start, naming the file", async () => {
     const src = put("y.pdf", "%PDF-keep-me", legacy());
     const realRename = fsp.rename.bind(fsp);
     vi.spyOn(fsp, "rename").mockImplementation(async (from, to) => {
@@ -277,7 +277,7 @@ describe("runFileStartup", () => {
     files.forEach((f, i) => expect(plain(f).toString()).toBe(`jpeg-${"abcde"[i]}`));
     // The first run's complete snapshot already holds every remaining plaintext file: reused, not repeated.
     expect(snapshotDirs()).toHaveLength(1);
-    // Fix round 1, M2: the first event counts every encrypted file, not only this run's three.
+    // The first event counts every encrypted file, not only this run's three.
     const all = await events();
     expect(all).toHaveLength(1);
     expect(changesOf(all[0]).counts).toEqual({ images: 5, documents: 0 });
@@ -345,7 +345,7 @@ describe("runFileStartup", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err?.message).toContain(foreign);
     expect(err?.message).toContain(OTHER_KEYS.id);
-    // Final review FIX 1: the hint names the real causes and the fixes that work.
+    // The hint names the real causes and the fixes that work.
     expect(err?.message).toContain("encrypted by another BlackVault install or before a key rotation");
     expect(err?.message).toContain("Move them out of the uploads folder and start again");
     expect(err?.message).toContain('"Files encrypted with a different key"');
@@ -464,8 +464,8 @@ describe("runFileStartup", () => {
   });
 });
 
-describe("runFileStartup — fix round 1", () => {
-  it("M1: a hand-placed legacy report.tmp is never moved and survives two starts; only writeAtomic's own temp names are swept", async () => {
+describe("runFileStartup — edge cases", () => {
+  it("a hand-placed legacy report.tmp is never moved and survives two starts; only writeAtomic's own temp names are swept", async () => {
     const legacyTmp = put("report.tmp", "only copy", legacy());
     const userTmp = put("images/notes.tmp", "user file");
     const atomicTmp = put("images/a.jpg.0a1b2c3d.tmp", "partial");
@@ -478,7 +478,7 @@ describe("runFileStartup — fix round 1", () => {
     expect(existsSync(atomicTmp)).toBe(false);
   });
 
-  it("M2: an audit write failure is recovered: the restart writes exactly one event with the totals", async () => {
+  it("an audit write failure is recovered: the restart writes exactly one event with the totals", async () => {
     put("images/a.jpg", "jpeg-a");
     put("images/b.jpg", "jpeg-b");
     put("l.pdf", "%PDF-l", legacy());
@@ -503,7 +503,7 @@ describe("runFileStartup — fix round 1", () => {
     expect(await events()).toHaveLength(1);
   });
 
-  it("M3: an EXDEV copy that does not read back identically is removed, and the source kept", async () => {
+  it("an EXDEV copy that does not read back identically is removed, and the source kept", async () => {
     const src = put("z.pdf", "%PDF-good", legacy());
     const dest = path.join(root, "documents", "z.pdf");
     const realRename = fsp.rename.bind(fsp);
@@ -521,7 +521,7 @@ describe("runFileStartup — fix round 1", () => {
     expect(readFileSync(src, "utf8")).toBe("%PDF-good");
   });
 
-  it("M4: documents/ as a symlink refuses to start, naming it, before anything moves", async () => {
+  it("documents/ as a symlink refuses to start, naming it, before anything moves", async () => {
     if (process.platform === "win32") return;
     const outside = path.join(work, "docs-elsewhere");
     mkdirSync(outside, { recursive: true });
@@ -534,7 +534,7 @@ describe("runFileStartup — fix round 1", () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
-  it("M4: any symlinked directory the scan would enter refuses to start, naming it", async () => {
+  it("any symlinked directory the scan would enter refuses to start, naming it", async () => {
     if (process.platform === "win32") return;
     const outside = path.join(work, "elsewhere");
     mkdirSync(outside, { recursive: true });
@@ -548,14 +548,14 @@ describe("runFileStartup — fix round 1", () => {
     expect(readFileSync(path.join(outside, "x.jpg"), "utf8")).toBe("outside-plain");
   });
 
-  it("M5: files inside hidden directories are left alone", async () => {
+  it("files inside hidden directories are left alone", async () => {
     const hidden = put(".thumbs/a.jpg", "hidden-dir-file");
     const result = await run();
     expect(readFileSync(hidden, "utf8")).toBe("hidden-dir-file");
     expect(result.counts).toEqual({ images: 0, documents: 0 });
   });
 
-  it("M6: a raw fs failure becomes a FileStartupError naming the path, with a fix hint", async () => {
+  it("a raw fs failure becomes a FileStartupError naming the path, with a fix hint", async () => {
     const t = put("images/a.jpg.0a1b2c3d.tmp", "partial");
     const realRm = fsp.rm.bind(fsp);
     vi.spyOn(fsp, "rm").mockImplementation(async (p, o) => {
@@ -572,14 +572,14 @@ describe("runFileStartup — fix round 1", () => {
     expect((err as Error).message).toMatch(/start again/);
   });
 
-  it("M7: logs progress every 250 files during the snapshot and the encryption", async () => {
+  it("logs progress every 250 files during the snapshot and the encryption", async () => {
     for (let i = 0; i < 260; i++) put(`images/p${String(i).padStart(3, "0")}.jpg`, `jpeg-${i}`);
     await run();
     expect(logged()).toContain("[files] snapshot 250/260");
     expect(logged()).toContain("[files] encrypted 250/260");
   }, 60_000);
 
-  it("M8: with the update-script marker set, legacy documents are still snapshotted before they move", async () => {
+  it("with the update-script marker set, legacy documents are still snapshotted before they move", async () => {
     put("images/p.jpg", "jpeg-plain");
     put("l.pdf", "%PDF-legacy", legacy());
     const marker = "/srv/blackvault/backups/uploads-20261001-120000";

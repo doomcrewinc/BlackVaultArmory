@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { hostPathOf, snapshotStamp } from "./pre-encryption-snapshot";
 
-describe("hostPathOf (fix round 1, M14)", () => {
+describe("hostPathOf", () => {
   it("maps /app/data/<file> to BLACKVAULT_HOST_DB_DIR/<file>", () => {
     expect(hostPathOf("/app/data/pre-encryption-20261001-120000.db", { BLACKVAULT_HOST_DB_DIR: "/srv/bv/data/db" }))
       .toBe("/srv/bv/data/db/pre-encryption-20261001-120000.db");

@@ -108,7 +108,7 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => {});
 });
 
-describe("changeRoleOrStatus — last active admin (Review Focus #5)", () => {
+describe("changeRoleOrStatus — last active admin", () => {
   it("sole admin demoting self → 409, rolled back", async () => {
     m.users = [admin("a"), user("u")];
     expect(await changeRoleOrStatus("a", { role: "USER" }, "a")).toEqual(LAST_ADMIN);

@@ -149,7 +149,7 @@ describe("the registry", () => {
     expect(s).toContain("$_.platform.os -eq 'linux'");
   });
 
-  it("names a missing curl.exe or PowerShell before the build-or-stop question (R8)", () => {
+  it("names a missing curl.exe or PowerShell before the build-or-stop question", () => {
     const s = block(BAT.install, "pull_or_build");
     expect(s).toContain("where curl.exe >nul 2>&1");
     expect(s).toContain("where powershell.exe >nul 2>&1");
@@ -311,7 +311,7 @@ describe("tag parity with scripts/image-ref.sh", () => {
     }
   });
 
-  it(":image_tag reads the commit time as seconds (%ct) and turns it into a UTC date in PowerShell (R2)", () => {
+  it(":image_tag reads the commit time as seconds (%ct) and turns it into a UTC date in PowerShell", () => {
     const s = block(BAT.install, "image_tag");
     expect(s).toContain('git log -1 "--format=%%H %%ct" "!_IT_REV!" --');
     expect(s).toContain("[DateTimeOffset]::FromUnixTimeSeconds([long]$env:BV_IT_CT).UtcDateTime");

@@ -79,7 +79,7 @@ describe("ItemHistory", () => {
     await waitFor(() => expect(screen.getByText(/failed to load/i)).toBeTruthy());
   });
 
-  // Fix round 1, item 9: a failed Load More must not throw away what already
+  // A failed Load More must not throw away what already
   // loaded successfully.
   it("a failed Load more keeps the already-loaded events visible and shows the error inline, not in place of the list", async () => {
     const fetchMock = vi

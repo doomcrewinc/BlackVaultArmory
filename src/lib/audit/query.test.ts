@@ -80,7 +80,7 @@ describe("parseAuditFilters", () => {
     expect(filters.to?.toISOString()).toBe("2026-03-05T23:59:59.999Z");
   });
 
-  // Fix round 1, Important: the UI now sends the VIEWER'S local day as a full
+  // The UI now sends the VIEWER'S local day as a full
   // ISO instant (local 00:00:00.000 for `from`, local 23:59:59.999 for
   // `to`), not a bare UTC day — a bare day silently used UTC's calendar day
   // instead of the viewer's, dropping evening events. `from`/`to` must
@@ -118,7 +118,7 @@ describe("parseAuditFilters", () => {
     expect(parseAuditFilters(new URLSearchParams({ from: "not-a-date", to: "also-bad" }))).toEqual({});
   });
 
-  // Fix round 1, Important: out-of-range/invalid dates must be dropped, not
+  // Out-of-range/invalid dates must be dropped, not
   // handed to Prisma, which throws (500) rather than returning zero rows.
   it.each(["2026-02-31", "2025-02-29", "0000-00-00", "2026-09-29junk", "9999-99-99"])(
     "drops the calendar-invalid/out-of-range date %j for from and to",
@@ -160,7 +160,7 @@ describe("parseAuditFilters", () => {
     expect(parseAuditFilters(new URLSearchParams({ cursor: "no-separator-here" }))).toEqual({});
   });
 
-  // Fix round 1, Important, reviewer's exact inputs: `new Date()` accepts
+  // Exact inputs: `new Date()` accepts
   // extended-year ISO strings, which used to pass the old isNaN-only check
   // and then make Prisma throw (500) on both providers.
   it.each(["+275760-09-13T00:00:00.000Z_x", "-271821-04-20T00:00:00.000Z_x"])(
@@ -175,7 +175,7 @@ describe("parseAuditFilters", () => {
     expect(parseAuditFilters(new URLSearchParams({ cursor: "2026-09-29T00:00:00.000Zjunk_x" }))).toEqual({});
   });
 
-  // Fix round 1, Minor: a NUL byte in user/type/q reaches Postgres as-is and
+  // A NUL byte in user/type/q reaches Postgres as-is and
   // errors 22021 (invalid byte sequence for UTF8) — a 500, not zero rows.
   it("drops a NUL byte in user, type, or q instead of throwing", () => {
     expect(parseAuditFilters(new URLSearchParams({ user: "\u0000" }))).toEqual({});
@@ -331,7 +331,7 @@ describe("listAuditEvents", () => {
     expect(m.findMany.mock.calls[0][0].where).toEqual({});
   });
 
-  it("an extended-year cursor (reviewer's exact inputs) is silently ignored, not passed to Prisma", async () => {
+  it("an extended-year cursor (exact inputs) is silently ignored, not passed to Prisma", async () => {
     await listAuditEvents({ cursor: "+275760-09-13T00:00:00.000Z_x" });
     expect(m.findMany.mock.calls[0][0].where).toEqual({});
 
@@ -377,7 +377,7 @@ describe("listAuditEvents", () => {
     ]);
   });
 
-  // Fix round 1, Important: the write path already redacts every sensitive
+  // The write path already redacts every sensitive
   // field, but the read path must not TRUST that — a row from before this
   // rule existed, or written outside the audited client, could carry a raw
   // value under a sensitive field name. toDto must redact on the way out too.

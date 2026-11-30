@@ -1,5 +1,5 @@
 /**
- * backup.sh (full-backups spec §2, Task 6), run for real under bash with a
+ * backup.sh (full-backups spec §2), run for real under bash with a
  * stub `docker` first on PATH. The stub records, per call, its argv, its
  * whole environment and the argv of every process alive at that moment, and
  * — for the backup program's call — the bytes it was given on standard
@@ -12,7 +12,7 @@
  *
  * What the backup program itself does with --keep and --verify (real files,
  * a corrupted newest archive, the lock) is in scripts/full-backup-cli.test.ts:
- * pruning runs inside the container (ruling R18), so here the stub only
+ * pruning runs inside the container, so here the stub only
  * proves what the wrapper passes on and how it maps the exit code.
  * backup.bat is covered by scripts/ci/windows/Test-WindowsInstallers.ps1.
  */
@@ -224,7 +224,7 @@ describe.skipIf(isWindows)("backup.sh", () => {
       expect(callLines()).toEqual([]);
     });
 
-    it("Review Focus 5 (cron): no --passphrase-file and no terminal → exit 1 at once with one clear line; docker is never called and nothing waits", () => {
+    it("no --passphrase-file and no terminal → exit 1 at once with one clear line; docker is never called and nothing waits", () => {
       for (const opts of [{ input: "" }, { devNull: true }, { input: `${PASS}\n${PASS}\n` }] as RunOpts[]) {
         const r = run([], { ...opts, timeout: 15_000, env: { BV_STUB_RUNNING: "1" } });
         expect(r.signal).toBeNull(); // not killed by the test's timeout
@@ -240,7 +240,7 @@ describe.skipIf(isWindows)("backup.sh", () => {
       expect(callLines()).toEqual([]);
     });
 
-    it.skipIf(!hasPython)("typed at the prompt (R19): asked twice without echo; the same passphrase twice → sent on stdin exactly as typed, in no argv or environment", () => {
+    it.skipIf(!hasPython)("typed at the prompt: asked twice without echo; the same passphrase twice → sent on stdin exactly as typed, in no argv or environment", () => {
       const r = runOnTty([], [PASS, PASS], { BV_STUB_RUNNING: "1", BV_STUB_STDOUT: OK_LINE });
       expect(r.code, r.out).toBe(0);
       expect(r.out).toContain("Backup passphrase: ");
@@ -253,7 +253,7 @@ describe.skipIf(isWindows)("backup.sh", () => {
       expect(callLines()).toContain(`${BACKUP_EXEC} --keep 7`);
     });
 
-    it.skipIf(!hasPython)("typed at the prompt (R19): two different passphrases → exit 1, says so, and the backup program is never started", () => {
+    it.skipIf(!hasPython)("typed at the prompt: two different passphrases → exit 1, says so, and the backup program is never started", () => {
       const r = runOnTty([], [PASS, `${PASS}x`], { BV_STUB_RUNNING: "1" });
       expect(r.code, r.out).toBe(1);
       expect(r.out).toContain("ERROR: the two passphrases do not match. Nothing was done.");
@@ -303,9 +303,9 @@ describe.skipIf(isWindows)("backup.sh", () => {
       expect(backupCallEnv).not.toMatch(/BLACKVAULT_BACKUP_DIR|BLACKVAULT_DATABASE_URL|BLACKVAULT_UPLOADS_SNAPSHOT/);
     });
 
-    // Fix round 1: backup.sh used to assign DATA_DIR itself. When the user's shell EXPORTS DATA_DIR, that
+    // backup.sh used to assign DATA_DIR itself. When the user's shell EXPORTS DATA_DIR, that
     // assignment changed the value docker compose then interpolates into every mount.
-    it("fix round 1: a DATA_DIR exported in the shell reaches docker compose unchanged, whatever .env says", () => {
+    it("a DATA_DIR exported in the shell reaches docker compose unchanged, whatever .env says", () => {
       fs.writeFileSync(path.join(app, ".env"), `DATA_DIR=${path.join(tmp, "from-dot-env")}\n`);
       for (const args of [["--passphrase-file", passFile()], ["--verify", "x.bvb", "--passphrase-file", passFile()]]) {
         fs.rmSync(path.join(rec, "env"), { force: true });
@@ -515,15 +515,15 @@ describe.skipIf(isWindows)("backup.sh", () => {
 });
 
 /**
- * Fix round 1. The docker stub's `ps` record cannot see a helper that has
+ * The docker stub's `ps` record cannot see a helper that has
  * already exited, so "only shell builtins ever touch the typed passphrase"
  * is pinned here instead: every line that names one of the three variables
- * holding it must be one of a short list of shapes. Task 7: the passphrase
+ * holding it must be one of a short list of shapes. The passphrase
  * code now lives in scripts/backup-common.sh, shared with restore.sh, so the
  * check covers all three files.
  */
 describe("backup.sh, restore.sh, reencrypt-files.sh and scripts/backup-common.sh (static checks: the typed passphrase is only ever handled by shell builtins)", () => {
-  // Task 8: reencrypt-files.sh sources the same shared file (its secret is the old key FILE, pinned in
+  // reencrypt-files.sh sources the same shared file (its secret is the old key FILE, pinned in
   // scripts/reencrypt-files-wrapper.test.ts); it must never name one of the passphrase variables at all.
   const FILES = ["backup.sh", "restore.sh", "reencrypt-files.sh", "scripts/backup-common.sh"];
   const codeOf = (file: string) =>
@@ -679,10 +679,10 @@ describe("backup.bat (static checks; executed only by the Windows CI job)", () =
     ]);
   });
 
-  // Fix round 1: `for /f` skips a line starting with its eol character (";" by default). Windows CI
+  // `for /f` skips a line starting with its eol character (";" by default). Windows CI
   // (fa9f32f) showed the test is made AFTER the leading delimiters are dropped: "a;b.bvb" was skipped
   // too. So each character check on a user-supplied value is preceded by a refusal of ";" ANYWHERE.
-  it("fix round 1: every for /f character check on a user value is guarded against a ';' anywhere in it", () => {
+  it("every for /f character check on a user value is guarded against a ';' anywhere in it", () => {
     const checks: Array<[string, string]> = [
       ["BV_KEEP", ":bad_keep"],
       ["BV_LIMIT", ":bad_limit"],

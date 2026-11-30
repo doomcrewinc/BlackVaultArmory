@@ -19,7 +19,7 @@ import path from "node:path";
 import { pipeline } from "node:stream";
 
 /**
- * Task 4 (spec 3c §2): the full-backup engine against a REAL database and
+ * Spec 3c §2: the full-backup engine against a REAL database and
  * REAL folders.
  * - default: a throw-away SQLite file with `connection_limit=1` (as
  *   docker-compose ships it), migrated with `prisma migrate deploy`;
@@ -68,7 +68,7 @@ vi.mock("./full-lock", async (importOriginal) => {
     acquireFullBackupLock: async (...args: Parameters<typeof actual.acquireFullBackupLock>) => {
       if (lockHook.bypass) return { path: "(bypassed)", release: async () => undefined, warnings: () => [] };
       const lock = await actual.acquireFullBackupLock(...args);
-      // One test stands in for a heartbeat that could not refresh the lock (ruling R34).
+      // One test stands in for a heartbeat that could not refresh the lock.
       return lockHook.warnings ? { ...lock, warnings: () => [...lock.warnings(), ...(lockHook.warnings ?? [])] } : lock;
     },
   };
@@ -105,7 +105,7 @@ const PASS = "correct horse battery staple";
 const NEEDLE = "PLAINTEXT-NEEDLE-7731";
 const NOW = new Date("2026-10-02T18:04:05.000Z");
 const NAME = "blackvault-full-20261002-180405.bvb";
-/** R15: `blackvault-full-<ts>.<16 hex>.bvb.partial` — a per-run token, so two runs never share a partial. */
+/** `blackvault-full-<ts>.<16 hex>.bvb.partial` — a per-run token, so two runs never share a partial. */
 const PARTIAL_NAME = /^blackvault-full-20261002-1804\d\d\.[0-9a-f]{16}\.bvb\.partial$/;
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const isPosix = process.platform !== "win32";
@@ -368,7 +368,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     await expect(actualVerify(result.path, PASS)).resolves.toMatchObject({ files: 0 });
   });
 
-  it("Review Focus 3: a file deleted mid-run lands in manifest.skipped, a new upload is simply absent, and the backup still verifies", async () => {
+  it("a file deleted mid-run lands in manifest.skipped, a new upload is simply absent, and the backup still verifies", async () => {
     await seedUploads();
     const victim = path.join(root, "images/firearms/b.jpg");
     const progress: FullBackupProgress[] = [];
@@ -532,7 +532,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(await events()).toHaveLength(0);
   });
 
-  it("fix round 1: a folder-fsync failure AFTER the rename does not fail the run — the verified backup is in place, the audit entry is written, and the result carries a warning", async () => {
+  it("a folder-fsync failure AFTER the rename does not fail the run — the verified backup is in place, the audit entry is written, and the result carries a warning", async () => {
     await seedUploads();
     const realOpen = fsp.open.bind(fsp);
     let dirOpens = 0;
@@ -617,7 +617,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(backupFolder()).toEqual([ok.file]);
   });
 
-  it("R34: a warning from the lock's heartbeat is surfaced in the result, and the backup still succeeds and is audited", async () => {
+  it("a warning from the lock's heartbeat is surfaced in the result, and the backup still succeeds and is audited", async () => {
     await seedUploads();
     lockHook.warnings = ["The lock X could not be refreshed while this ran (EPERM, then EACCES)"];
     try {
@@ -684,7 +684,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(err.message).toMatch(/not writable/i);
   });
 
-  it("R9: a corrupted file among good ones is SKIPPED, loudly — the backup succeeds and verifies, the others are intact, manifest.skipped and the audit entry record it", async () => {
+  it("a corrupted file among good ones is SKIPPED, loudly — the backup succeeds and verifies, the others are intact, manifest.skipped and the audit entry record it", async () => {
     await seedUploads();
     // A real BVF1 file with one ciphertext byte flipped: exists, reads, fails to decrypt.
     const corrupt = await upload("images/firearms/corrupt.jpg", Buffer.from("this will not decrypt ".repeat(100)));
@@ -733,7 +733,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(JSON.parse(rows[0].changes ?? "null")).toEqual({ full: true, file: result.file, files: 3, bytes: result.bytes, verified: true, skipped: 2 });
   });
 
-  it.runIf(isPosix && process.getuid?.() !== 0)("R9: a file that exists but cannot be read (EACCES) is skipped as unreadable too", async () => {
+  it.runIf(isPosix && process.getuid?.() !== 0)("a file that exists but cannot be read (EACCES) is skipped as unreadable too", async () => {
     await seedUploads();
     const locked = await upload("images/firearms/locked.jpg", IMG_A);
     chmodSync(locked, 0o000);
@@ -747,7 +747,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     }
   });
 
-  describe("R15: the .partial name carries a per-run token; publishing never replaces another backup", () => {
+  describe("the .partial name carries a per-run token; publishing never replaces another backup", () => {
     /** Every `.bvb.partial` path the engine creates, in order. */
     function watchPartials(): string[] {
       const seen: string[] = [];
@@ -853,7 +853,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
       if (isPosix) expect(statSync(result.path).mode & 0o777).toBe(0o600);
     });
 
-    // R16: any link error but EEXIST / ENOENT falls back — EACCES (SMB), EXDEV (a union filesystem) and EIO are not on any "unsupported" list.
+    // Any link error but EEXIST / ENOENT falls back — EACCES (SMB), EXDEV (a union filesystem) and EIO are not on any "unsupported" list.
     it.each(["EPERM", "ENOTSUP", "ENOSYS", "EOPNOTSUPP", "EMLINK", "EACCES", "EXDEV", "EIO"])("a folder that cannot hard-link (%s, e.g. an SMB share) still publishes, and still refuses a name that is taken", async (code) => {
       vi.spyOn(fsp, "link").mockImplementation((async () => {
         throw Object.assign(new Error(`${code}: link`), { code, syscall: "link" });
@@ -865,7 +865,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
       expect(backupFolder()).toEqual([first.file, second.file]);
     });
 
-    it("R16: link fails with ENOENT (the work file is gone) → no fallback: rename is never tried, the run fails, nothing is published", async () => {
+    it("link fails with ENOENT (the work file is gone) → no fallback: rename is never tried, the run fails, nothing is published", async () => {
       vi.spyOn(fsp, "link").mockImplementation((async () => {
         throw Object.assign(new Error("ENOENT: link"), { code: "ENOENT", syscall: "link" });
       }) as never);
@@ -876,7 +876,7 @@ describe(`runFullBackup against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
       expect(await events()).toHaveLength(0);
     });
 
-    it("R16: a real fault (link EIO, then the fallback rename EIO too) fails the run with the rename's error and leaves no .partial", async () => {
+    it("a real fault (link EIO, then the fallback rename EIO too) fails the run with the rename's error and leaves no .partial", async () => {
       vi.spyOn(fsp, "link").mockImplementation((async () => {
         throw Object.assign(new Error("EIO: link"), { code: "EIO", syscall: "link" });
       }) as never);

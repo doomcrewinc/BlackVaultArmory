@@ -248,7 +248,7 @@ describe("TarWriter output is real ustar, verified against the system tar CLI", 
 });
 
 // ---------------------------------------------------------------------------
-// Fix round 1 (review C1, I1–I4, M1–M4).
+// Chunking, truncation, end of archive, entry validation and writer failures.
 // ---------------------------------------------------------------------------
 
 /**
@@ -344,7 +344,7 @@ function expectSameEntries(seen: Map<string, Buffer>, entries: Array<[string, Bu
   for (const [p, content] of entries) expect(sha256(seen.get(p) as Buffer)).toBe(sha256(content));
 }
 
-describe("readTar handles any input chunking (review C1)", () => {
+describe("readTar handles any input chunking", () => {
   it("reads an archive fed through an async PassThrough in random-sized chunks", async () => {
     const entries = sampleEntries();
     const archive = await buildArchive(entries);
@@ -463,7 +463,7 @@ describe("readTar through the real BVB1 sealer and opener", () => {
   });
 });
 
-describe("readTar rejects truncated archives (review C1)", () => {
+describe("readTar rejects truncated archives", () => {
   it("rejects a truncated body from a single-chunk source", async () => {
     const archive = Buffer.concat([rawHeader({ name: "a.bin", size: 2000, typeflag: "0" }), Buffer.alloc(700, 7)]);
     await expect(withDeadline(readTar(Readable.from(archive), async (_p, _s, body) => void (await drain(body))))).rejects.toThrow(
@@ -506,7 +506,7 @@ describe("readTar rejects truncated archives (review C1)", () => {
   });
 });
 
-describe("readTar end-of-archive handling (review I2)", () => {
+describe("readTar end-of-archive handling", () => {
   it("rejects a single zero block followed by another entry", async () => {
     const archive = Buffer.concat([
       rawHeader({ name: "a.txt", size: 2, typeflag: "0" }),
@@ -540,7 +540,7 @@ describe("readTar end-of-archive handling (review I2)", () => {
   });
 });
 
-describe("readTar when onEntry does not consume the body (review I1)", () => {
+describe("readTar when onEntry does not consume the body", () => {
   // Chosen behaviour: after onEntry settles, readTar skips (drains) whatever
   // the callback left unread and carries on with the next entry.
   it("skips an unread non-empty body and delivers the next entry intact", async () => {
@@ -611,7 +611,7 @@ describe("readTar when onEntry does not consume the body (review I1)", () => {
   });
 });
 
-describe("readTar entry validation (review M1, M3, M4)", () => {
+describe("readTar entry validation", () => {
   async function rejectsName(name: string | Buffer, prefix?: string, typeflag = "0"): Promise<void> {
     const archive = Buffer.concat([rawHeader({ name, prefix, size: 0, typeflag }), endMarker()]);
     await expect(withDeadline(readTar(Readable.from(archive), async () => {}))).rejects.toThrow(/^tar: /);
@@ -687,7 +687,7 @@ describe("readTar entry validation (review M1, M3, M4)", () => {
   });
 });
 
-describe("TarWriter failure handling (review I3, M2)", () => {
+describe("TarWriter failure handling", () => {
   it("rejects a source longer than declared as soon as it overruns, without waiting for the source to end", async () => {
     const { writable, buffer } = memorySink();
     const writer = new TarWriter(writable);

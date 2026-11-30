@@ -1,7 +1,7 @@
 /**
  * scripts/build-scripts.mjs bundles scripts/entry/*.ts into dist/scripts/*.mjs
- * with esbuild (Task 3, docs/superpowers/specs/2026-10-02-full-backups-design.md).
- * No entry file is committed under scripts/entry/ (ruling R1) — every probe
+ * with esbuild (docs/superpowers/specs/2026-10-02-full-backups-design.md).
+ * No entry file is committed under scripts/entry/ — every probe
  * here lives in a throwaway temp directory passed via entryDir/outDir.
  *
  * Whether the bundle can also resolve @prisma/client and run as uid 1001

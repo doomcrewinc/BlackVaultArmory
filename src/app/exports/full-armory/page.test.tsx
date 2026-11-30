@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Task 8: exports are a known limitation of field encryption (spec §4,
+ * Exports are a known limitation of field encryption (spec §4,
  * "Known limitations" — "Exports (CSV, PDF, full armory) contain plaintext
  * by design. The export page says so."). This pins that the export config
  * page actually carries that warning, so it is not just a line in the spec.

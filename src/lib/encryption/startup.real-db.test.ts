@@ -32,7 +32,7 @@ const ctx = vi.hoisted(() => {
     process.env.DB_PROVIDER = "sqlite";
     process.env.DATABASE_URL = `file:${dir}/t.db?connection_limit=1`;
   }
-  // Spec 3b Task 3: runEncryptionStartup (and so register()) now also runs
+  // runEncryptionStartup (and so register()) now also runs
   // the file step. Point its uploads root at a throw-away folder so these
   // tests never scan or encrypt the repo's own uploads/.
   process.env.IMAGE_UPLOAD_DIR = `${dir}/uploads`;
@@ -43,7 +43,7 @@ const ctx = vi.hoisted(() => {
 // same throw-away folder instead of the repo's storage/. The real step runs.
 // A plain function, not vi.fn: afterEach's vi.restoreAllMocks() would strip a
 // vi.fn's implementation and silently skip the file step in later tests.
-// `fileStep.around`, when set by a test, wraps one call (Review Focus 3).
+// `fileStep.around`, when set by a test, wraps one call.
 type FileStep = (client: unknown, opts?: Record<string, unknown>) => Promise<unknown>;
 const fileStep = vi.hoisted(() => ({ calls: 0, around: null as null | ((client: unknown, real: () => Promise<unknown>) => Promise<unknown>) }));
 vi.mock("@/lib/files/startup", async (importOriginal) => {
@@ -312,7 +312,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
   // ── 1 ──
   it("fresh empty DB with a key: the key check is created (by the migration); a second start is a no-op", async () => {
     await within(10_000, assertEncryptionKey(raw));
-    expect(await checkOf()).toBeNull(); // the key check is read-only (I2)
+    expect(await checkOf()).toBeNull(); // the key check is read-only
     expect(await within(10_000, runEncryptionMigration(raw))).toEqual({ counts: { Firearm: 0, Accessory: 0, Gear: 0 }, scrubbedAuditRows: 0 });
     const settings = await raw.appSettings.findUnique({ where: { id: "singleton" } });
     expect(isEncrypted(settings?.encryptionKeyCheck)).toBe(true);
@@ -361,7 +361,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     await expect(assertEncryptionKey(raw)).rejects.toMatchObject({ code: "KEY_MISMATCH" });
   });
 
-  // ── 4 (fix round 1, I1) ──
+  // ── 4 ──
   it("key check absent, bv2: values readable with this key (a seeded DB): the key is proven and the check is created", async () => {
     // What `prisma db seed` leaves: rows written through the app client, no key check.
     await prisma.firearm.create({ data: firearm({ id: "f-seeded", serialNumber: "SN-SEEDED" }) });
@@ -399,7 +399,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     expect(await raw.appSettings.count()).toBe(0); // no check minted
   });
 
-  // ── fix round 1, I2 ──
+  // ──
   it("a failed first migration leaves no key check, so a start with a different key is not refused as KEY_MISMATCH", async () => {
     await raw.firearm.create({ data: firearm({ id: "f-legacy-i2", serialNumber: legacyEncrypt(LEGACY_KEY, "SN-I2") }) });
     // Start 1, key A (the test key), no VAULT_ENCRYPTION_KEY: refused, rolled back.
@@ -413,7 +413,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     });
   });
 
-  // ── fix round 1, M5 ──
+  // ──
   it("no key on an already-encrypted database: KEY_MISSING says to restore the original key file, not to generate one", async () => {
     await prisma.gear.create({ data: { id: "g-m5", name: "Plate", category: "ARMOR", serialNumber: "G-M5" } });
     const id = getFieldKeys().id;
@@ -574,7 +574,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     expect(await rawSnapshot()).toBe(before);
   });
 
-  // ── carry M4 ──
+  // ──
   it("a serial with no fingerprint after the migration refuses to start, and rolls back", async () => {
     await seedPlaintext();
     await assertEncryptionKey(raw);
@@ -592,7 +592,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     expect(await rawSnapshot()).toBe(before);
   });
 
-  // ── fix round 1, I3 ──
+  // ──
   it("scrubs plaintext NFA dates from DateNormalizationAudit, in the same transaction", async () => {
     await seedPlaintext();
     const audit = (model: string, field: string, recordId: string) => ({
@@ -623,7 +623,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     expect(await raw.dateNormalizationAudit.count()).toBe(1);
   });
 
-  // ── Task 4b: scrub plaintext NFA values from existing audit entries ──
+  // ── scrub plaintext NFA values from existing audit entries ──
   describe("scrubbing plaintext NFA values from existing audit entries", () => {
     function auditRow(overrides: Row = {}) {
       return {
@@ -748,8 +748,8 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     });
   });
 
-  // ── final review F1: compaction after the encryption migration ──
-  describe("F1: the database is compacted after a committed encryption migration", () => {
+  // ── compaction after the encryption migration ──
+  describe("the database is compacted after a committed encryption migration", () => {
     let n = 0;
     /** Unique per test, so residue from earlier tests in this file cannot satisfy or spoil an assertion. */
     function needles() {
@@ -796,7 +796,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     };
     afterEach(removeSnapshots);
 
-    it("Review Focus 3 (spec 3b): runEncryptionStartup runs the file step after the migration and compaction, on the open raw client, before it resolves", async () => {
+    it("runEncryptionStartup runs the file step after the migration and compaction, on the open raw client, before it resolves", async () => {
       const k = needles();
       await seedNeedles(k);
       mkdirSync(join(ctx.uploads, "images"), { recursive: true });
@@ -930,7 +930,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     }, 120_000);
   });
 
-  // ── fix round 1, I4 ──
+  // ──
   it.each([
     ["two legacy enc: serials", (s: string) => legacyEncrypt(LEGACY_KEY, s), (s: string) => legacyEncrypt(LEGACY_KEY, s)],
     ["a plaintext serial and a legacy enc: serial", (s: string) => s, (s: string) => legacyEncrypt(LEGACY_KEY, s)],
@@ -944,7 +944,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     expect(err).toBeInstanceOf(EncryptionMigrationError);
     expect(err.message).toContain("Firearms f-dup-a and f-dup-b have the same serial number");
     expect(err.message).toContain("edit the serial of one of them or remove the duplicate");
-    // Final review FIX 8: the schema migration has already run, so the previous version needs the pre-upgrade snapshot first.
+    // The schema migration has already run, so the previous version needs the pre-upgrade snapshot first.
     expect(err.message).toContain(
       "Refusing to start: restore the pre-upgrade database snapshot (backups/blackvault-<timestamp>.db or .sql next to docker-compose.yml, " +
         "or pre-encryption-<timestamp>.db next to the database), run the previous BlackVault version, edit the serial of one of them " +
@@ -955,7 +955,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     expect(await rawSnapshot()).toBe(before);
   });
 
-  // ── fix round 1, M2 ──
+  // ──
   it("an unreadable stored form refuses to start, naming the model, id and field", async () => {
     await raw.firearm.create({ data: firearm({ id: "f-bad-date", nfaApprovalDate: "2026-09-25 01:30:00" }) });
     const err = await start().catch((e) => e);
@@ -1120,7 +1120,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
       }
     }, 90_000);
 
-    // ── 10 (Task 7, carry N4) ── the first start that encrypts takes its own snapshot ──
+    // ── 10 ── the first start that encrypts takes its own snapshot ──
     const snapshotsInDbDir = () =>
       readdirSync(ctx.dir).filter((n) => /^pre-encryption-\d{8}-\d{6}(-\d+)?\.db$/.test(n));
 
@@ -1141,7 +1141,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
       // …and the live database no longer holds it.
       expect((await raw.firearm.findUnique({ where: { id: "f-sqlite-form" } }))?.serialNumber).toMatch(/^bv2:/);
       expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toMatch(new RegExp(`Snapshot taken before encrypting existing data: \\S*/${taken[0].replace(/\./g, "\\.")}\\n`));
-      // Final review FIX 10 (ledger ruling): the log says who owns the file on Linux and how to delete it.
+      // The log says who owns the file on Linux and how to delete it.
       expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
         "[encryption] It is a PLAINTEXT copy of your database. Delete it once BlackVault is confirmed working. " +
           "On Linux it is owned by the container user (uid 1001): delete it with sudo rm.",
@@ -1156,7 +1156,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
     it.skipIf(!!ctx.pg)("SQLite: a pre-encryption snapshot from the last 24 h is reused, not repeated (a refused start under restart: unless-stopped must not fill the disk)", async () => {
       for (const n of snapshotsInDbDir()) rmSync(join(ctx.dir, n));
       await seedPlaintext();
-      // A COMPLETE earlier snapshot (fix round 1: reuse requires one).
+      // A COMPLETE earlier snapshot (reuse requires one).
       const earlier = join(ctx.dir, "pre-encryption-20000101-000000.db");
       await raw.$executeRawUnsafe(`VACUUM INTO '${earlier}'`); // mtime = now
       vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
@@ -1166,7 +1166,7 @@ describe(`encryption startup against real ${ctx.pg ? "PostgreSQL" : "SQLite (con
       rmSync(earlier);
     }, 120_000);
 
-    it.skipIf(!!ctx.pg)("SQLite: a truncated final-name snapshot and a stale .partial are NOT reused: a fresh snapshot is taken (fix round 1, I1)", async () => {
+    it.skipIf(!!ctx.pg)("SQLite: a truncated final-name snapshot and a stale .partial are NOT reused: a fresh snapshot is taken", async () => {
       for (const n of readdirSync(ctx.dir).filter((f) => f.startsWith("pre-encryption-"))) rmSync(join(ctx.dir, n));
       await seedPlaintext();
       // What a VACUUM INTO killed part-way leaves: a real copy, cut short.

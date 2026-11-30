@@ -187,7 +187,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(changesOf(events[0])).toEqual({ name: ["Before", "After"], notes: [null, "cleaned"] });
   });
 
-  it("a save with the values the row already has logs nothing (Review Focus #3)", async () => {
+  it("a save with the values the row already has logs nothing", async () => {
     const f = await prisma.firearm.create({ data: firearmData({ name: "Same", notes: "n" }) });
     const events = await eventsFrom(() =>
       prisma.firearm.update({
@@ -203,7 +203,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     const events = await eventsFrom(() =>
       prisma.firearm.update({ where: { id: f.id }, data: { serialNumber: `${SERIAL_MARK}changed` } }),
     );
-    // The fingerprint never leaves the encryption extension (final review F2), so only the serial is listed.
+    // The fingerprint never leaves the encryption extension, so only the serial is listed.
     expect(changesOf(events[0])).toEqual({ serialNumber: [REDACTED, REDACTED] });
   });
 
@@ -220,7 +220,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     }
   });
 
-  it("delete of a firearm with 3 maintenance logs → exactly one DELETE with _children.MaintenanceLog === 3 (Review Focus #2)", async () => {
+  it("delete of a firearm with 3 maintenance logs → exactly one DELETE with _children.MaintenanceLog === 3", async () => {
     const f = await prisma.firearm.create({ data: firearmData({ name: "Doomed" }) });
     for (let i = 0; i < 3; i++) {
       await prisma.maintenanceLog.create({ data: { firearmId: f.id, date: new Date("2024-02-01T00:00:00.000Z"), notes: `log ${i}` } });
@@ -339,7 +339,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(events.map((e) => e.entityLabel).sort()).toEqual(["Tx 1", "Tx 2"]);
   });
 
-  it("a throw inside $transaction rolls back the change AND its audit row, within 5 s (Review Focus #1)", async () => {
+  it("a throw inside $transaction rolls back the change AND its audit row, within 5 s", async () => {
     const before = await eventIds();
     await expect(
       within(
@@ -493,7 +493,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(e).toMatchObject({ actorId: null, actorName: "anonymous", actorIp: null });
   });
 
-  it("the startup date migration (no request) is recorded as system, not suppressed (Review Focus #5)", async () => {
+  it("the startup date migration (no request) is recorded as system, not suppressed", async () => {
     const f = await prisma.firearm.create({
       data: firearmData({ name: "Legacy", acquisitionDate: new Date("2020-03-04T15:30:00.000Z") }),
     });
@@ -577,14 +577,14 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     // Proves the date migration really ran inside the request (and so really was suppressed).
     expect(restored!.acquisitionDate.getTime() % 86_400_000).toBe(0);
     const events = await newEventsSince(before);
-    // Exactly one RESTORE event (Task 5) — no per-row entries from the replace or the
+    // Exactly one RESTORE event — no per-row entries from the replace or the
     // post-restore date migration, both of which ran under withoutRowAudit.
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ action: "RESTORE", actorName: "system" });
     expect(JSON.parse(events[0].changes ?? "null")).toMatchObject({ counts: { firearms: 1 } });
   }, 30_000);
 
-  // ─── Security events (Task 5) ──────────────────────────────────
+  // ─── Security events ──────────────────────────────────
 
   it("login: success writes one LOGIN event naming the user; a wrong password and an unknown username each write LOGIN_FAILED with no actor", async () => {
     const pw = "correct horse battery staple";
@@ -641,7 +641,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(changesOf(unknown[0])).toEqual({ username: "nobody-at-all" });
   }, 20_000);
 
-  it("login: a request that already carries a valid session for another account still records LOGIN_FAILED as anonymous, not that account (fix round 1, Important #2)", async () => {
+  it("login: a request that already carries a valid session for another account still records LOGIN_FAILED as anonymous, not that account", async () => {
     const other = await prisma.user.create({
       data: { username: "other-signed-in", displayName: "Other Signed In", passwordHash: "x", role: "USER" },
     });
@@ -686,7 +686,7 @@ describe(`audit capture against real ${ctx.pg ? "PostgreSQL" : "SQLite (connecti
     expect(changesOf(events[0])).toEqual({ from: "USER", to: "ADMIN" });
 
     // Last-admin refusal: demoting the sole active admin rolls the update AND the
-    // audit row back together (Review Focus #1, applied to a security event).
+    // audit row back together (applied to a security event).
     await prisma.user.updateMany({ where: { role: "ADMIN" }, data: { disabledAt: new Date() } });
     await prisma.user.update({ where: { id: admin1.id }, data: { disabledAt: null } });
     const before = await eventIds();

@@ -3,7 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import { EncryptedFieldQueryError, withEncryption } from "./extension";
 
 /**
- * Final review FIX 9: the extension fails CLOSED on a Prisma operation it
+ * The extension fails CLOSED on a Prisma operation it
  * does not know. Prisma 5.22 has no `updateManyAndReturn`, but Prisma 6 adds
  * it; passed through untouched it would write plaintext and return
  * ciphertext. The hook is driven directly, through a fake base client whose

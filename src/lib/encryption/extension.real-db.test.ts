@@ -193,7 +193,7 @@ describe(`field encryption against real ${ctx.pg ? `PostgreSQL (${ctx.pg.match(/
       );
       const events = (await prisma.auditEvent.findMany()).filter((e) => !before.has(e.id));
       expect(events).toHaveLength(1);
-      // F2: the fingerprint is not in the audit layer's before/after rows any more.
+      // The fingerprint is not in the audit layer's before/after rows any more.
       expect(JSON.parse(events[0].changes ?? "null")).toEqual({ serialNumber: [REDACTED, REDACTED] });
       expect(events[0].changes).not.toContain("bv2:");
       expect(events[0].changes).not.toContain(MARK);
@@ -286,7 +286,7 @@ describe(`field encryption against real ${ctx.pg ? `PostgreSQL (${ctx.pg.match(/
       await expectStoredEncrypted("Accessory", a.id, serial, ["nfaControlNumber"]);
     });
 
-    it("upsert, create branch (Review Focus 5) and update branch", async () => {
+    it("upsert, create branch and update branch", async () => {
       const id = `gear-up-${seq++}`;
       const created = `${MARK}up-create`;
       await within(8_000, prisma.gear.upsert({
@@ -301,7 +301,7 @@ describe(`field encryption against real ${ctx.pg ? `PostgreSQL (${ctx.pg.match(/
       await expectStoredEncrypted("Gear", id, updated);
     });
 
-    it("nested: a Build create that nests a new Accessory with a serial (Review Focus 5)", async () => {
+    it("nested: a Build create that nests a new Accessory with a serial", async () => {
       const f = await within(8_000, prisma.firearm.create({ data: firearmData() }));
       const serial = `${MARK}nested-build-acc`;
       const build = await within(8_000, prisma.build.create({
@@ -362,7 +362,7 @@ describe(`field encryption against real ${ctx.pg ? `PostgreSQL (${ctx.pg.match(/
       expect(after.nfaTaxPaid).toBeNull();
     });
 
-    it("Review Focus 3: a notes-only update leaves the serial ciphertext byte-identical and the hash unchanged", async () => {
+    it("a notes-only update leaves the serial ciphertext byte-identical and the hash unchanged", async () => {
       const f = await within(8_000, prisma.firearm.create({ data: firearmData({ ...nfaFields("rf3") }) }));
       const before = await rawRow("Firearm", f.id);
       await within(8_000, prisma.firearm.update({ where: { id: f.id }, data: { notes: "only notes" } }));
@@ -544,9 +544,9 @@ describe(`field encryption against real ${ctx.pg ? `PostgreSQL (${ctx.pg.match(/
     });
   });
 
-  // ─── Final review F2: the fingerprint never leaves the app client ──
+  // ─── The fingerprint never leaves the app client ──
 
-  describe("F2: serialNumberHash is never returned by the app client", () => {
+  describe("serialNumberHash is never returned by the app client", () => {
     /** Every key, at any depth, of a JSON-able value. */
     function keysDeep(v: unknown, out = new Set<string>()): Set<string> {
       if (Array.isArray(v)) for (const x of v) keysDeep(x, out);
@@ -723,7 +723,7 @@ describe(`field encryption against real ${ctx.pg ? `PostgreSQL (${ctx.pg.match(/
       expect(() => parsePlaintextValue("Firearm", "nfaTaxPaid", "")).toThrow(TypeError);
     });
 
-    it("parses STRICTLY: only the forms a real writer produced (fix round 1, M2)", () => {
+    it("parses STRICTLY: only the forms a real writer produced", () => {
       const date = (v: string | number) => parsePlaintextValue("Firearm", "nfaApprovalDate", v);
       const tax = (v: string | number) => parsePlaintextValue("Accessory", "nfaTaxPaid", v);
       // accepted dates

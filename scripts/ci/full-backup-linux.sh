@@ -27,7 +27,7 @@
 #      exec path once wrote 1001:65533), the passphrase is in
 #      no process listing, process environment or `docker inspect` sampled
 #      while it ran; --verify through the wrapper; exit 2 while a lock is held.
-#   6. --keep (ruling R32): --verify of a corrupted copy exits 1; a backup
+#   6. --keep: --verify of a corrupted copy exits 1; a backup
 #      that FAILS mid-run with --keep 1 deletes nothing; --keep 2 over good
 #      runs leaves exactly the two newest.
 #   7. No terminal: backup.sh without --passphrase-file exits 1 at once (under
@@ -609,16 +609,16 @@ else bad "standard output is not exactly one BLACKVAULT_FULL_BACKUP_VERIFIED lin
 # A path into a folder the host user cannot enter (0700, uid 1001).
 wrap "$A" "./backup.sh --verify data/backups/$BK1 --passphrase-file $PASSFILE"
 expect "exit 0 with a path into the backup folder" eq "$RC" 0
-# Ruling R37: the passphrase file's encoding. $BK1 was sealed from a file
+# The passphrase file's encoding. $BK1 was sealed from a file
 # WITHOUT a byte order mark; the same passphrase from a file WITH one (what
 # Windows editors write) must open it, and a UTF-16 file must be refused.
 { printf '\xef\xbb\xbf'; sudo cat "$PASSFILE"; } | secret_file "$HOME_DIR/ci-passphrase-bom"
 { printf '\xff\xfe'; sudo cat "$PASSFILE" | iconv -f UTF-8 -t UTF-16LE; } | secret_file "$HOME_DIR/ci-passphrase-utf16"
 wrap "$A" "./backup.sh --verify $BK1 --passphrase-file $HOME_DIR/ci-passphrase-bom"
-expect "R37: a passphrase file with a UTF-8 BOM opens a backup sealed without one (exit 0)" eq "$RC" 0
+expect "a passphrase file with a UTF-8 BOM opens a backup sealed without one (exit 0)" eq "$RC" 0
 wrap "$A" "./backup.sh --verify $BK1 --passphrase-file $HOME_DIR/ci-passphrase-utf16"
-expect "R37: a UTF-16 passphrase file is refused (exit 1)" eq "$RC" 1
-expect "R37: and it says to save the file as UTF-8" hasf "$ERR" "full-backup: the passphrase is not UTF-8 text"
+expect "a UTF-16 passphrase file is refused (exit 1)" eq "$RC" 1
+expect "and it says to save the file as UTF-8" hasf "$ERR" "full-backup: the passphrase is not UTF-8 text"
 wrap "$A" "./backup.sh --verify /etc/hostname --passphrase-file $PASSFILE"
 expect "a path outside the backup folder is refused (exit 1)" eq "$RC" 1
 # An empty lock with a fresh heartbeat is a backup that has just started
@@ -672,7 +672,7 @@ expect "the one-off container is gone" eq "$(docker ps -aq --filter name=blackva
 same_text "both backups are there" "$(printf '%s\n%s' "$BK1" "$BK2")" "$(published "$A")"
 endstep
 
-step "6a. backup.sh --verify on a corrupted copy of the newest backup: exit 1 (R32 a)"
+step "6a. backup.sh --verify on a corrupted copy of the newest backup: exit 1"
 SIZE=$(sudo stat -c %s "$A/data/backups/$BK2")
 OFFSET=$((SIZE / 2))
 sudo cp -p "$A/data/backups/$BK2" "$A/data/backups/ci-corrupt.bvb"
@@ -686,7 +686,7 @@ expect "one full-backup: line says why" has "$ERR" "^full-backup: "
 sudo rm -f "$A/data/backups/ci-corrupt.bvb"
 endstep
 
-step "6b. a backup that FAILS with --keep 1 deletes nothing (R32 b)"
+step "6b. a backup that FAILS with --keep 1 deletes nothing"
 BEFORE=$(backup_folder "$A")
 # Mid-run: a row the backup cannot read. A serial number stored in plain text
 # in an encrypted database is refused when the records are exported — after
@@ -707,7 +707,7 @@ expect "it says so" hasf "$ERR" "full-backup: Passphrase must be at least 12 cha
 same_text "the backup folder is unchanged again" "$BEFORE" "$(backup_folder "$A")"
 endstep
 
-step "6c. --keep 2 over good runs leaves exactly the two newest (R32 c)"
+step "6c. --keep 2 over good runs leaves exactly the two newest"
 sleep 1
 wrap "$A" "./backup.sh --passphrase-file $PASSFILE --keep 2"
 good_backup "$A" "$A_FILES" "$A_BYTES"

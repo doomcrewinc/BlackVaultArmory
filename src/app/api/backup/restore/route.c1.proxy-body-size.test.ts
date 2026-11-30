@@ -14,7 +14,7 @@ const nodeRequire = createRequire(import.meta.url);
 const bytes = nodeRequire("next/dist/compiled/bytes") as { parse(v: string | number): number | null };
 
 /**
- * Review C1 (critical): Next 16's proxy (src/proxy.ts has no matcher, so it
+ * Next 16's proxy (src/proxy.ts has no matcher, so it
  * runs on every request) clones the request body and TRUNCATES it at
  * `experimental.proxyClientMaxBodySize` — default 10 MB
  * (node_modules/next/dist/server/config-shared.js) — before the route
@@ -22,7 +22,7 @@ const bytes = nodeRequire("next/dist/compiled/bytes") as { parse(v: string | num
  * (base64), so a real inventory comfortably exceeds 10 MB, and the failure
  * mode was a misleading "Invalid JSON body" rather than a clear body-size
  * error. next.config.ts now sets `proxyClientMaxBodySize: "64mb"` (lowered
- * from an earlier 256 MB after review round 2 found the 256 MB cap itself
+ * from an earlier 256 MB because the 256 MB cap itself
  * was an unauthenticated memory-DoS vector — see next.config.ts's comment —
  * and `next.config.test.ts`, which always runs, asserts the parsed value).
  *
@@ -36,13 +36,13 @@ const bytes = nodeRequire("next/dist/compiled/bytes") as { parse(v: string | num
  * never goes through src/proxy.ts and therefore cannot prove anything about
  * this limit.
  *
- * GATED (review round 2): off by default — `describe.skipIf`, not a bare
+ * GATED: off by default — `describe.skipIf`, not a bare
  * `it.skip`, so `beforeAll`'s build/seed cost is skipped too, not just the
  * assertion. Opt in with `RUN_SERVER_TESTS=1`. Reasons it is not part of the
  * default `npm test`:
  * - it builds the real app and starts a real server process, which the rest
  *   of the suite never does;
- * - round 1's version called `npm run build` unconditionally, which
+ * - an earlier version called `npm run build` unconditionally, which
  *   regenerates BOTH Prisma clients and the Prisma schemas mid-run
  *   (package.json's `build` script runs `gen:schemas && db:generate && …`) —
  *   a global `node_modules/.prisma/*` mutation that any OTHER test worker
@@ -60,7 +60,7 @@ const bytes = nodeRequire("next/dist/compiled/bytes") as { parse(v: string | num
  * Never touches prisma/prisma/dev.db: DATABASE_URL always points at a
  * throw-away file under TMPDIR, deleted in afterAll. The server is started
  * with spawn() and killed by its own PID — in afterAll on a normal run, and
- * via process-level `exit`/`SIGTERM` handlers (review round 2) so a server
+ * via process-level `exit`/`SIGTERM` handlers so a server
  * started by this test is never orphaned if the test runner itself is
  * killed mid-run (e.g. `kill` sent to the vitest process) — never
  * pkill/killall. Binds to 127.0.0.1, not 0.0.0.0: this is a throw-away
@@ -68,7 +68,7 @@ const bytes = nodeRequire("next/dist/compiled/bytes") as { parse(v: string | num
  * reason for it to be reachable from the network.
  */
 
-/** ~40 MB sealed, comfortably under the 64 MB cap (review round 2). */
+/** ~40 MB sealed, comfortably under the 64 MB cap). */
 const N_FIREARMS = 22_000;
 
 const ctx = {
@@ -82,7 +82,7 @@ const ctx = {
 };
 
 /**
- * Review round 2: kill this test's OWN spawned server (nothing else — PID
+ * Kill this test's OWN spawned server (nothing else — PID
  * only, never pkill/killall) if the test process itself exits or is sent
  * SIGTERM, not only on a normal `afterAll` completion. `exit` handlers may
  * only do synchronous work, so this is a plain signal send, not the
@@ -149,9 +149,9 @@ function copyStandaloneAssets() {
 }
 
 /**
- * Final review FIX 13: reuse `.next/standalone` ONLY when it was built with
- * the cap next.config.ts sets now. A stale build (proven in the Task 5
- * review: one still had the 256 MB value baked in) would let this test pass
+ * Reuse `.next/standalone` ONLY when it was built with
+ * the cap next.config.ts sets now. A stale build (for example one
+ * still had the 256 MB value baked in) would let this test pass
  * or fail for the wrong config. `next build` records the parsed value in
  * `.next/required-server-files.json` (`config.experimental.proxyClientMaxBodySize`,
  * in bytes); `configured` is next.config.ts's raw value ("64mb").
@@ -170,7 +170,7 @@ function reusableStandaloneBuild(root: string, configured: unknown): boolean {
   return typeof want === "number" && norm(built) === want;
 }
 
-describe("reusableStandaloneBuild (final review FIX 13; always runs)", () => {
+describe("reusableStandaloneBuild (always runs)", () => {
   function fakeBuild(cap: unknown, withServer = true): string {
     const root = mkdtempSync(`${tmpdir()}/bv-c1-build-`);
     mkdirSync(`${root}/.next/standalone`, { recursive: true });
@@ -197,7 +197,7 @@ describe("reusableStandaloneBuild (final review FIX 13; always runs)", () => {
 });
 
 describe.skipIf(!process.env.RUN_SERVER_TESTS)(
-  "C1 (review, critical): a sealed backup under the 64 MB cap restores through the REAL server's proxy",
+  "a sealed backup under the 64 MB cap restores through the REAL server's proxy",
   () => {
     let key = "";
 
@@ -218,8 +218,8 @@ describe.skipIf(!process.env.RUN_SERVER_TESTS)(
       //    `npm run build`: the npm script also runs `gen:schemas` and
       //    `db:generate`, regenerating both Prisma clients and schemas —
       //    global `node_modules`/`prisma/*` state any other test worker
-      //    could be reading at the same moment (review round 2).
-      // FIX 13: …and only when that build has next.config.ts's current cap.
+      //    could be reading at the same moment.
+      // …and only when that build has next.config.ts's current cap.
       const { default: nextConfig } = await import("../../../../../next.config");
       if (!reusableStandaloneBuild(process.cwd(), nextConfig.experimental?.proxyClientMaxBodySize)) {
         execFileSync("npx", ["next", "build"], {

@@ -104,8 +104,8 @@ describe("uploadsRoot / documentsRoot / legacyDocumentsRoot", () => {
   });
 });
 
-// A tmp file for `target` now has the shape `<target>.<8 hex>.tmp` (fix
-// round 1, I2). This matches it without assuming any particular hex suffix.
+// A tmp file for `target` now has the shape `<target>.<8 hex>.tmp`.
+// This matches it without assuming any particular hex suffix.
 function isTmpFor(candidate: string, target: string): boolean {
   return candidate.startsWith(`${target}.`) && candidate.endsWith(".tmp");
 }
@@ -157,16 +157,16 @@ describe("writeAtomic / writeEncryptedFile", () => {
     expect(entries).toEqual(["existing.pdf"]);
   });
 
-  // Fix round 1, I1: a single handle.write() issues one write(2), which can
+  // A single handle.write() issues one write(2), which can
   // return fewer bytes than asked without throwing — the old code treated
   // that as success and renamed a truncated file over the original. Two
   // regression tests: a short write that never errors must still land
   // every byte (no silent truncation), and a short write immediately
   // followed by a hard error (the realistic ENOSPC shape) must still throw,
-  // keep the original, and leave no temp file — mirroring the reviewer's
-  // own "real partial write then failure" experiment, which already passed,
+  // keep the original, and leave no temp file — mirroring the
+  // "real partial write then failure" experiment, which already passed,
   // to pin it permanently.
-  it("a short write that never errors is retried until every byte lands, not silently truncated (I1)", async () => {
+  it("a short write that never errors is retried until every byte lands, not silently truncated", async () => {
     const dir = path.join(tmpRoot, "short-write-retry");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "existing.bin");
@@ -197,7 +197,7 @@ describe("writeAtomic / writeEncryptedFile", () => {
     expect(entries).toEqual(["existing.bin"]);
   });
 
-  it("a short write immediately followed by ENOSPC throws, keeps the original, and leaves no temp file (I1)", async () => {
+  it("a short write immediately followed by ENOSPC throws, keeps the original, and leaves no temp file", async () => {
     const dir = path.join(tmpRoot, "short-write-enospc");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "existing.bin");
@@ -232,10 +232,10 @@ describe("writeAtomic / writeEncryptedFile", () => {
     expect(entries).toEqual(["existing.bin"]);
   });
 
-  // Fix round 1, I2: a fixed `<name>.tmp` opened with "w" let two concurrent
+  // A fixed `<name>.tmp` opened with "w" let two concurrent
   // writers to the same target corrupt each other, and let a pre-planted
   // `.tmp` symlink be followed.
-  it("20 rounds of concurrent writes to the same target: no corruption, no orphan temp files (I2)", async () => {
+  it("20 rounds of concurrent writes to the same target: no corruption, no orphan temp files", async () => {
     const dir = path.join(tmpRoot, "concurrent");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "c.bin");
@@ -256,7 +256,7 @@ describe("writeAtomic / writeEncryptedFile", () => {
     }
   });
 
-  it("20 rounds of concurrent encrypted writes to the same target: always decryptable, no orphan temp files (I2)", async () => {
+  it("20 rounds of concurrent encrypted writes to the same target: always decryptable, no orphan temp files", async () => {
     const dir = path.join(tmpRoot, "concurrent-enc");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "e.bin");
@@ -275,7 +275,7 @@ describe("writeAtomic / writeEncryptedFile", () => {
     }
   });
 
-  it("a pre-existing symlink at the generated temp path is refused, not followed (I2)", async () => {
+  it("a pre-existing symlink at the generated temp path is refused, not followed", async () => {
     const dir = path.join(tmpRoot, "symlink-tmp");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "s.bin");
@@ -307,7 +307,7 @@ describe("writeAtomic / writeEncryptedFile", () => {
     await expect(fsp.access(target)).rejects.toThrow();
   });
 
-  it("the unique temp file name still ends in .tmp (matches Task 3's startup *.tmp sweep) (I2)", async () => {
+  it("the unique temp file name still ends in .tmp (matches the startup *.tmp sweep)", async () => {
     const dir = path.join(tmpRoot, "glob-match");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "g.bin");
@@ -331,10 +331,10 @@ describe("writeAtomic / writeEncryptedFile", () => {
     expect(path.basename(capturedTmpPath)).toMatch(/^g\.bin\.[0-9a-f]{8}\.tmp$/);
   });
 
-  // Fix round 1, m1: nothing pinned the fsync order, so a mutant dropping
+  // Nothing else pinned the fsync order, so a mutant dropping
   // either fsync survived the suite. Spy on every fs call writeAtomic makes
   // and assert the exact order.
-  it("writes in order: chmod, write, file-fsync, close, rename, dir-open, dir-fsync, dir-close (m1)", async () => {
+  it("writes in order: chmod, write, file-fsync, close, rename, dir-open, dir-fsync, dir-close", async () => {
     const dir = documentsRoot();
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "order.pdf");
@@ -395,8 +395,8 @@ describe("writeAtomic / writeEncryptedFile", () => {
     expect(order).toEqual(["chmod", "write", "file-sync", "close", "rename", "dir-open", "dir-sync", "dir-close"]);
   });
 
-  // Fix round 1, m2: a failed rename used to leave the .tmp file behind.
-  it("a rename failure removes the temp file and leaves the original intact (m2)", async () => {
+  // A failed rename used to leave the .tmp file behind.
+  it("a rename failure removes the temp file and leaves the original intact", async () => {
     const dir = path.join(tmpRoot, "rename-fail");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "z.bin");
@@ -418,11 +418,11 @@ describe("writeAtomic / writeEncryptedFile", () => {
     expect((await fsp.readFile(target)).equals(original)).toBe(true);
   });
 
-  // Fix round 1, m8: Windows can raise these from fsyncing a directory
+  // Windows can raise these from fsyncing a directory
   // handle; the write itself already landed (the rename succeeded), so
   // writeAtomic must not fail the whole operation over it.
   it.each(["EPERM", "EISDIR", "EINVAL"])(
-    "tolerates a directory-fsync failure coded %s (m8)",
+    "tolerates a directory-fsync failure coded %s",
     async (code) => {
       const dir = path.join(tmpRoot, `dirfsync-${code}`);
       await fsp.mkdir(dir, { recursive: true });
@@ -448,7 +448,7 @@ describe("writeAtomic / writeEncryptedFile", () => {
     },
   );
 
-  it("does not tolerate an unrelated directory-fsync failure code (m8)", async () => {
+  it("does not tolerate an unrelated directory-fsync failure code", async () => {
     const dir = path.join(tmpRoot, "dirfsync-other");
     await fsp.mkdir(dir, { recursive: true });
     const target = path.join(dir, "d.bin");
@@ -519,7 +519,7 @@ describe("fileResponseHeaders", () => {
   });
 });
 
-describe("FileAtRestError.causeCode (m3)", () => {
+describe("FileAtRestError.causeCode", () => {
   it("is undefined for PLAINTEXT_AT_REST — there is no decrypt failure to name", () => {
     const err = new FileAtRestError("PLAINTEXT_AT_REST", "/x");
     expect(err.causeCode).toBeUndefined();
@@ -531,7 +531,7 @@ describe("FileAtRestError.causeCode (m3)", () => {
     expect(err.causeCode).toBe("KEY_MISMATCH");
   });
 
-  it("falls back to AUTH_FAILED for a plain, code-less GCM auth failure (M6)", () => {
+  it("falls back to AUTH_FAILED for a plain, code-less GCM auth failure", () => {
     const err = new FileAtRestError("DECRYPT_FAILED", "/x", new Error("Unsupported state or unable to authenticate data"));
     expect(err.causeCode).toBe("AUTH_FAILED");
   });
@@ -574,7 +574,7 @@ describe("end-to-end: upload then serve, real filesystem", () => {
     expect(served.toString()).toBe(PDF_TEXT);
   });
 
-  // Review Focus 4: the image route's filename is `${entityId}_${Date.now()}.${ext}`,
+  // The image route's filename is `${entityId}_${Date.now()}.${ext}`,
   // and a real cuid can contain both `-` and `_`. The AAD basename must match
   // exactly between write and read, so this drives the REAL upload route then
   // the REAL serving route, not a mocked basename.
@@ -677,8 +677,8 @@ describe("end-to-end: upload then serve, real filesystem", () => {
   });
 });
 
-describe("serving routes: logged code and error mapping (fix round 1, m3/m4)", () => {
-  it("documents: logs the underlying code for KEY_MISMATCH and a GCM auth failure (m3)", async () => {
+describe("serving routes: logged code and error mapping", () => {
+  it("documents: logs the underlying code for KEY_MISMATCH and a GCM auth failure", async () => {
     const dir = documentsRoot();
     await fsp.mkdir(dir, { recursive: true });
 
@@ -718,7 +718,7 @@ describe("serving routes: logged code and error mapping (fix round 1, m3/m4)", (
     expect(errs.some((l) => l.includes("DECRYPT_FAILED") && l.includes("AUTH_FAILED"))).toBe(true);
   });
 
-  it("uploads: logs the underlying code for KEY_MISMATCH and a GCM auth failure (m3)", async () => {
+  it("uploads: logs the underlying code for KEY_MISMATCH and a GCM auth failure", async () => {
     const dir = path.join(uploadsRoot(), "images", "firearms");
     await fsp.mkdir(dir, { recursive: true });
 
@@ -755,7 +755,7 @@ describe("serving routes: logged code and error mapping (fix round 1, m3/m4)", (
     expect(errs.some((l) => l.includes("DECRYPT_FAILED") && l.includes("AUTH_FAILED"))).toBe(true);
   });
 
-  it("uploads: a non-FileAtRestError (getFieldKeys throwing) is logged and returns 500, not a silent 404 (m4)", async () => {
+  it("uploads: a non-FileAtRestError (getFieldKeys throwing) is logged and returns 500, not a silent 404", async () => {
     const dir = path.join(uploadsRoot(), "images", "firearms");
     await fsp.mkdir(dir, { recursive: true });
     const fileName = "g.png";
@@ -785,7 +785,7 @@ describe("serving routes: logged code and error mapping (fix round 1, m3/m4)", (
     expect(errs.length).toBeGreaterThan(0);
   });
 
-  it("uploads: a genuinely missing file still returns 404 (m4)", async () => {
+  it("uploads: a genuinely missing file still returns 404", async () => {
     const dir = path.join(uploadsRoot(), "images", "firearms");
     await fsp.mkdir(dir, { recursive: true });
 

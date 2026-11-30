@@ -25,7 +25,7 @@
  * gets an HMAC fingerprint column (`serialNumberHash`) so equality lookups
  * keep working without decrypting every row.
  *
- * P3 (SQLite DateTime representation): the real
+ * The SQLite DateTime representation: the real
  * prisma/prisma/dev.db has no NFA firearm, so a scratch copy (never the real
  * file) was seeded with one through the actual SQLite Prisma client — the
  * same writer the app uses — then inspected directly with sqlite3, BEFORE

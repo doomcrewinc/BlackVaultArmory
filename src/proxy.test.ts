@@ -29,10 +29,10 @@ vi.mock("@/lib/server/auth-gate", async () => {
 import { proxy } from "./proxy";
 import { resetPublicUrlCacheForTests } from "@/lib/server/public-url";
 
-// The default "logged in as an admin" session — the pre-Task-6 tests below
+// The default "logged in as an admin" session — the host/origin tests below
 // exercise only decideRequest's host/origin gate and expect a plain pass
 // through to the app, so the auth stage they now also flow through must
-// default to a state that itself passes (Review Focus #3 territory: never
+// default to a state that itself passes (never
 // let an unrelated test accidentally assert on the auth gate).
 const loggedInAdmin = { user: { id: "u1", username: "admin", displayName: "Admin", role: "ADMIN" as const }, sessionId: "s1" };
 
@@ -84,7 +84,7 @@ describe("proxy", () => {
     expect(res.headers.get("x-middleware-next")).toBe("1");
   });
 
-  // Ordering pin (fix round 1, item 3): spec 1's host redirect must return
+  // Ordering pin: spec 1's host redirect must return
   // before the auth stage ever runs — a LAN host that isn't yet allowed to
   // talk to this app at all must never trigger a session lookup.
   it("never calls validateSession when spec 1 redirects a LAN host to PUBLIC_URL", async () => {
@@ -177,7 +177,7 @@ describe("proxy — login enforcement", () => {
     expect(new URL(location).origin).toBe("https://vault.example.com");
   });
 
-  // Injection proof scaffold (fix round 1, item 2): decideAuth is mocked here
+  // Injection proof scaffold: decideAuth is mocked here
   // (not the real implementation) so a hostile "//evil.com" location can
   // actually reach proxy.ts's guard — a real decideAuth call can never
   // produce this, per the investigation in the original report, so without
@@ -192,7 +192,7 @@ describe("proxy — login enforcement", () => {
     expect(location).not.toContain("evil.com");
   });
 
-  // Fix round 1, item 1 (proxy half): a valid session proves an account
+  // A valid session proves an account
   // exists even if the cached hasAnyUser() is stubbornly reporting false
   // (e.g. still inside its 5s no-cache window after a fresh install).
   it("never redirects a signed-in user to /setup even when hasAnyUser() reports false", async () => {
@@ -202,7 +202,7 @@ describe("proxy — login enforcement", () => {
     expect(res.headers.get("x-middleware-next")).toBe("1");
   });
 
-  // Fix round 1, item 5: behind the TLS reverse proxy, Next itself runs on
+  // Behind the TLS reverse proxy, Next itself runs on
   // plain HTTP — request.url is http://... even though the browser is on
   // https://vault.example.com — so the redirect must be built from the
   // public URL's origin, not request.url's.
