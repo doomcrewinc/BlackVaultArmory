@@ -14,7 +14,12 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Every test here runs install.sh or update.sh, some of them several times, and
+// each run may take up to its own 60 s limit (`run`). The default 5 s test
+// limit was too short on a loaded CI runner.
+vi.setConfig({ testTimeout: 60_000 });
 
 const ROOT = path.resolve(__dirname, "..");
 const BOX_LINE = "BACK THIS FILE UP. Without it your serial numbers and NFA records cannot be recovered.";
