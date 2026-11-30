@@ -364,7 +364,9 @@ is kept when any `Photo` row has its name or id (whatever the owner, or none), w
 POST finds the files again itself and runs inside `whileNoBackupOrRestore`
 (`src/lib/backup/busy-guard.ts`), which refuses while a full backup or restore runs or a restore
 marker is present, and holds the full-backup lock while it deletes. It records
-`UNUSED_PHOTO_FILES_REMOVED`.
+`UNUSED_PHOTO_FILES_REMOVED`. The Settings JSON restore (`POST /api/backup/restore`) runs its
+replace inside the same guard (409 while busy), so none of these runs beside it. Anything new that
+deletes rows or files in bulk, or replaces them, belongs inside it too.
 
 Documents are not deleted with their item. Every item-delete route calls
 `markItemDocumentsDeleted` (`src/lib/documents/soft-delete.ts`) on the transaction that deletes the
