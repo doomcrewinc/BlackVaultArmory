@@ -1418,7 +1418,7 @@ foreach ($line in @("DATA_DIR=<VAULT> # where the data lives", "DATA_DIR='<VAULT
   $r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("")
   Assert ($r.ExitCode -eq 0) "[$line] exits 0 (got $($r.ExitCode))"
   Assert ($r.Output.Contains("Database verified at: $work\vault\db\vault.db")) "[$line] verified the database in the folder the line names"
-  Assert ($r.Output -notmatch "Auto-updating DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
+  Assert ($r.Output -notmatch "Repointing DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
   Assert ($r.Output -notmatch "No database found at expected location") "[$line] no missing-database warning"
   Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) "[$line] .env left byte-for-byte unchanged"
   $snap = @(Get-ChildItem (Join-Path $work "backups") -Filter "blackvault-*.db" -ErrorAction SilentlyContinue)
@@ -1441,7 +1441,7 @@ foreach ($line in @("DATA_DIR=`"C:\Users\rob\new data`"", "export DATA_DIR=`$USE
   Assert ($r.Output -match "ERROR: \.env holds a DATA_DIR line this script does not read") "[$line] says why it stopped"
   Assert ($r.Output -match "Nothing was rebuilt or restarted" -and $r.Output -notmatch "Nothing was pulled") "[$line] says nothing was rebuilt or restarted (and makes no claim about the pull)"
   Assert ($r.Output -notmatch "Pulling latest updates") "[$line] did NOT pull"
-  Assert ($r.Output -notmatch "Auto-updating DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
+  Assert ($r.Output -notmatch "Repointing DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
   Assert ($r.Output -notmatch "Database verified at") "[$line] verified nothing"
   Assert ($r.Output -notmatch "Public URL is:") "[$line] asked nothing"
   Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) "[$line] .env left byte-for-byte unchanged"
@@ -1572,14 +1572,44 @@ Assert ($r.StubLog -match "compose up -d") "without the markers: restarted"
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UR3
-Write-Scenario "update.bat - a database that really is in the legacy folder: an 'export DATA_DIR' line is rewritten, not left beside a new one"
-$work = New-UpdateInstall "update-datadir-relocate" "export DATA_DIR = <VAULT>-moved-away"
-$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("")
+# The folder DATA_DIR names exists but holds no database, and .\data has one.
+# update.bat repoints DATA_DIR only when someone at a console answers yes.
+# Invoke-Bat redirects the input, so here nobody is asked: .env is left as it
+# is and a warning names the legacy folder. (The "yes" path, which rewrites
+# an 'export DATA_DIR' line, needs a real console: it is not run here.)
+Write-Scenario "update.bat - the DATA_DIR folder has no database and the legacy folder has one, input redirected: nothing is asked, .env is left byte for byte, the warning says how to repoint by hand"
+$work = New-UpdateInstall "update-datadir-relocate" "export DATA_DIR = <VAULT>-empty"
+New-Item -ItemType Directory -Force -Path (Join-Path $work "vault-empty") | Out-Null
+$before = Get-FileBase64 (Join-Path $work ".env")
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("y", "")
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
-Assert ($r.Output -match "Auto-updating DATA_DIR in \.env") "relocated: the folder the line names has no database, the legacy one has"
-Assert ((Get-EnvValue $work "DATA_DIR") -eq "$work\data") "DATA_DIR is now the legacy folder, as a plain line"
-Assert (@(Get-Content (Join-Path $work ".env") | Where-Object { $_ -match "DATA_DIR" }).Count -eq 1) "exactly one DATA_DIR line is left"
-Assert (Test-Path (Join-Path $work ".env.bak")) "the previous .env is kept as .env.bak"
+Assert ($r.Output.Contains("A database was found in another folder: $work\data\db\vault.db")) "names the legacy database"
+Assert ($r.Output -notmatch "Point DATA_DIR in \.env at") "asked nothing: the input is redirected"
+Assert ($r.Output -notmatch "Repointing DATA_DIR") "did not repoint DATA_DIR"
+Assert ($r.Output.Contains("WARNING: DATA_DIR in .env is left unchanged ($work\vault-empty).")) "says DATA_DIR is left unchanged"
+Assert ($r.Output.Contains("DATA_DIR=$work\data")) "gives the line to set by hand"
+Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) ".env left byte-for-byte unchanged"
+Assert (-not (Test-Path (Join-Path $work ".env.bak"))) "no .env.bak: .env was never rewritten"
+Assert ($r.StubLog -match "compose up -d") "the update went on and restarted"
+Show-EvidenceIfFailed $r
+
+# ---------------------------------------------------------------- scenario UR3b
+Write-Scenario "update.bat - the folder DATA_DIR names does not exist (a disk or share not mounted): stops BEFORE the pull with exit 1; nothing pulled, built, relocated or snapshotted, .env untouched"
+$work = New-UpdateInstall "update-datadir-missing" "DATA_DIR=<VAULT>-not-mounted"
+$before = Get-FileBase64 (Join-Path $work ".env")
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("y", "")
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "ERROR: the data folder that DATA_DIR in \.env names does not exist:") "says why it stopped"
+Assert ($r.Output.Contains("$work\vault-not-mounted")) "names the folder it expected"
+Assert ($r.Output -match "is that mounted\?") "asks whether the disk or share is mounted"
+Assert ($r.Output -match "Nothing was rebuilt or restarted") "says nothing was rebuilt or restarted"
+Assert ($r.Output -notmatch "Pulling latest updates") "did NOT pull"
+Assert ($r.Output -notmatch "Point DATA_DIR in \.env at|Repointing DATA_DIR") "offered and used no legacy folder"
+Assert ($r.Output -notmatch "Public URL is:") "asked nothing"
+Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) ".env left byte-for-byte unchanged"
+Assert (-not (Test-Path (Join-Path $work ".env.bak"))) "no .env.bak"
+Assert ($r.StubLog -notmatch "compose (build|up|stop)") "did NOT build, start or stop anything"
+Assert (-not (Test-Path (Join-Path $work "backups"))) "took no snapshot"
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UR4

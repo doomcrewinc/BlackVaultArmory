@@ -2147,6 +2147,25 @@ unchanged, and galleries start empty. A backup made by this release does not res
 version, as with every earlier schema change; a backup from an older version restores here
 without photos. See **[Photos](#photos)**.
 
+**10. A data folder that is not there stops the update; another one is never chosen for you.**
+Before it pulls anything, `update` checks the folder `DATA_DIR` in `.env` names:
+
+- **The folder does not exist** (for example a disk or a network share that is not mounted): the
+  update stops with an error that names the folder, exit code 1. Nothing is pulled, rebuilt or
+  restarted, and `.env` is not changed. Mount the disk or share and run the update again, or set
+  `DATA_DIR` to the folder your data has moved to.
+- **The folder exists but holds no SQLite database, and one is found in a legacy location**
+  (`./data` or `~/.blackvault`; Windows: `.\data` or `%USERPROFILE%\.blackvault`): run at a
+  terminal, the update asks `Point DATA_DIR in .env at <folder>? [y/N]`. Only `y` changes `.env`
+  (the previous one is kept as `.env.bak`). Run without a terminal (cron, Task Scheduler, a pipe)
+  it asks nothing and leaves `.env` as it is. Either way, without a yes it prints a warning with
+  the `DATA_DIR=...` line to set by hand, and goes on with the update.
+
+Earlier releases repointed `DATA_DIR` at the legacy folder without asking, whenever the database
+was missing, so an update run while the data disk was not mounted moved the install to old data
+for good. The update you already have runs its own (old) check before it pulls this one, so this
+applies from the update after.
+
 ---
 
 ### Moving from SQLite to PostgreSQL

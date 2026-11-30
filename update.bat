@@ -86,6 +86,8 @@ if "!DB_PROVIDER!"=="unreadable" goto :provider_unreadable
 :: provider is used.
 call :provider_from_env
 if not defined ACTIVE_DATA_DIR goto :preflight_done
+call :is_dir "!ACTIVE_DATA_DIR!"
+if not defined IS_DIR goto :data_dir_missing
 if /i "!DB_PROVIDER!"=="sqlite" goto :preflight_sqlite
 
 :: PostgreSQL keeps its cluster in DATA_DIR\postgres. DATA_DIR is never
@@ -109,33 +111,31 @@ if exist "!DB_PATH!" (
 echo WARNING: No database found at expected location:
 echo    !DB_PATH!
 echo.
-:: Check legacy locations (SQLite installs only)
-set "LEGACY_DATA_DIR="
-if exist "data\db\vault.db" set "LEGACY_DATA_DIR=!CD!\data"
-if not defined LEGACY_DATA_DIR if exist "!USERPROFILE!\.blackvault\db\vault.db" set "LEGACY_DATA_DIR=!USERPROFILE!\.blackvault"
-if not defined LEGACY_DATA_DIR (
-  echo    No existing database found in any known location.
-  echo    This may be a fresh install - continuing.
-  goto :preflight_done
-)
-echo    Data found at: !LEGACY_DATA_DIR!\db\vault.db
-echo    Auto-updating DATA_DIR in .env:
-echo      from: !ACTIVE_DATA_DIR!
-echo      to:   !LEGACY_DATA_DIR!
-copy /Y ".env" ".env.bak" >nul
+call :legacy_data_dir
 if errorlevel 1 goto :env_update_failed
-:: Rewrite the DATA_DIR line, in any form :env_value reads.
-:: The new path goes through the environment, not quoting.
-set "BV_NEW_DATA_DIR=!LEGACY_DATA_DIR!"
-powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $p = Join-Path (Get-Location) '.env'; $l = [IO.File]::ReadAllLines($p) | ForEach-Object { if ($_ -match '^\s*(export\s+)?DATA_DIR\s*=') { 'DATA_DIR=' + $env:BV_NEW_DATA_DIR } else { $_ } }; [IO.File]::WriteAllLines($p, [string[]]$l)"
-if errorlevel 1 goto :env_update_failed
-set "BV_NEW_DATA_DIR="
-set "ACTIVE_DATA_DIR=!LEGACY_DATA_DIR!"
-echo    .env updated, backup in .env.bak. Continuing update...
-echo.
 
 :preflight_done
 echo.
+:: What the preflight above does, in order:
+::   - DATA_DIR names a folder that does not exist: :data_dir_missing stops
+::     the update before the pull, and .env is not changed. Such a folder
+::     is most often a disk or a network share that is not mounted.
+::   - PostgreSQL: the cluster is looked for in DATA_DIR\postgres, and
+::     DATA_DIR is never changed.
+::   - SQLite with no database in DATA_DIR: :legacy_data_dir, near the
+::     end of this file, looks in the legacy folders and repoints DATA_DIR
+::     only when someone at a console answers yes (default no). With the
+::     input redirected nobody is asked and .env is left as it is.
+:: The checks are subroutines, and this comment is sized to fit, because
+:: the lines from the landing pad through `git pull` have a fixed byte
+:: count and line count: an older update.bat resumes this file at the
+:: byte just past its own `git pull` line (see below `git pull`).
+:: Any edit above `git pull` must keep both counts, which
+:: scripts/update-bat-landing-pad.test.ts checks: make this comment
+:: shorter or longer by the bytes the edit added or removed, and keep
+:: its number of lines the same.
+::
+::
 
 :: Byte pad (these 2 lines)
 call :clear_eol_only_change
@@ -689,6 +689,20 @@ echo        Nothing was rebuilt or restarted.
 pause
 exit /b 1
 
+:: The folder DATA_DIR names does not exist: most often a disk or a network
+:: share that is not mounted. Starting the app would create a new, empty
+:: database there, and repointing .env would last beyond the next mount.
+:: Stop before the pull, with .env as it is.
+:data_dir_missing
+echo ERROR: the data folder that DATA_DIR in .env names does not exist:
+echo          !ACTIVE_DATA_DIR!
+echo        If it is on a disk or a network share, is that mounted? Mount it and
+echo        run update.bat again. If the data has moved, set DATA_DIR in .env to
+echo        the folder that holds it. .env was not changed.
+echo        Nothing was rebuilt or restarted.
+pause
+exit /b 1
+
 :no_env_file
 echo ERROR: No .env file, so no BLACKVAULT_PUBLIC_URL. BlackVault will not
 echo        start without it. Run install.bat, or create .env with a line
@@ -1043,6 +1057,55 @@ set "_ATTR="
 for %%I in ("%~1") do set "_ATTR=%%~aI"
 if defined _ATTR if /i "!_ATTR:~0,1!"=="d" set "IS_DIR=1"
 goto :eof
+
+:: :legacy_data_dir - the folder DATA_DIR names exists and holds no SQLite
+:: database. Looks for one in the legacy locations and repoints DATA_DIR in
+:: .env at it only when someone at a console answers yes (default no): a
+:: disk or share that is not fully mounted must not move .env for good. With
+:: the input redirected (Task Scheduler, a pipe) nobody is asked and .env is
+:: left as it is. Mirrors the legacy check in update.sh. errorlevel 1 only
+:: when .env could not be written.
+:legacy_data_dir
+set "LEGACY_DATA_DIR="
+if exist "data\db\vault.db" set "LEGACY_DATA_DIR=!CD!\data"
+if not defined LEGACY_DATA_DIR if exist "!USERPROFILE!\.blackvault\db\vault.db" set "LEGACY_DATA_DIR=!USERPROFILE!\.blackvault"
+if defined LEGACY_DATA_DIR goto :legacy_data_dir_found
+echo    No existing database found in any known location.
+echo    This may be a fresh install - continuing.
+exit /b 0
+:legacy_data_dir_found
+echo    A database was found in another folder: !LEGACY_DATA_DIR!\db\vault.db
+set "YN=n"
+powershell -NoProfile -NonInteractive -Command "if ([Console]::IsInputRedirected) { exit 1 } else { exit 0 }" >nul 2>&1
+if errorlevel 1 goto :legacy_data_dir_answered
+echo    If DATA_DIR names a disk or a share that is not fully mounted, answer n.
+set "YN_Q=   Point DATA_DIR in .env at !LEGACY_DATA_DIR!?"
+call :prompt_yes_no n
+:legacy_data_dir_answered
+if "!YN!"=="y" goto :legacy_data_dir_repoint
+echo WARNING: DATA_DIR in .env is left unchanged (!ACTIVE_DATA_DIR!).
+echo    If the database in !LEGACY_DATA_DIR! is your data, set this line in
+echo    .env by hand and run update.bat again:
+echo      DATA_DIR=!LEGACY_DATA_DIR!
+echo    Continuing update...
+echo.
+exit /b 0
+:legacy_data_dir_repoint
+echo    Repointing DATA_DIR in .env:
+echo      from: !ACTIVE_DATA_DIR!
+echo      to:   !LEGACY_DATA_DIR!
+copy /Y ".env" ".env.bak" >nul
+if errorlevel 1 exit /b 1
+:: Rewrite the DATA_DIR line, in any form :env_value reads.
+:: The new path goes through the environment, not quoting.
+set "BV_NEW_DATA_DIR=!LEGACY_DATA_DIR!"
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $p = Join-Path (Get-Location) '.env'; $l = [IO.File]::ReadAllLines($p) | ForEach-Object { if ($_ -match '^\s*(export\s+)?DATA_DIR\s*=') { 'DATA_DIR=' + $env:BV_NEW_DATA_DIR } else { $_ } }; [IO.File]::WriteAllLines($p, [string[]]$l)"
+if errorlevel 1 exit /b 1
+set "BV_NEW_DATA_DIR="
+set "ACTIVE_DATA_DIR=!LEGACY_DATA_DIR!"
+echo    .env updated, backup in .env.bak. Continuing update...
+echo.
+exit /b 0
 
 :: :health_status - sets HEALTH from the Status column of `docker compose ps`:
 ::   healthy     "Up 2 minutes (healthy)"

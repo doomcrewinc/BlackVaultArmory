@@ -5,8 +5,8 @@
  * Windows scenarios (scripts/ci/windows/Test-WindowsInstallers.ps1) run only
  * in CI. This file proves what can be proved from the bytes alone:
  *   - the image subroutines are one copy, byte for byte, in both files;
- *   - update.bat is unchanged from its first byte through its `git pull` line
- *     (older update.bat copies resume in it by byte offset);
+ *   - update.bat is unchanged where older update.bat copies resume in it by
+ *     byte offset (the landing pad, and the byte pad through `git pull`);
  *   - both files are CRLF throughout;
  *   - a line switch is one parenthesised block that ends the old file's run;
  *   - the registry token reaches curl.exe on standard input, never as an
@@ -42,13 +42,30 @@ describe("the image subroutines are one copy in both .bat files", () => {
 });
 
 describe("update.bat from its first byte through `git pull` is what older copies resume in", () => {
-  it("is byte-identical (LF-normalised) to the update.bat before image installs", () => {
+  // Every older update.bat resumes this file at one of two places: inside the
+  // landing pad (the pre-PostgreSQL copy) or at the byte just past `git pull`
+  // (every copy since). The bytes through the end of the pad, and the bytes
+  // from the two-line byte pad through `git pull`, are those of the update.bat
+  // before image installs. What lies between (the preflight) may change, at
+  // the same byte and line count (scripts/update-bat-landing-pad.test.ts).
+  it("is byte-identical (LF-normalised) to the update.bat before image installs, through the landing pad and from the byte pad through `git pull`", () => {
     const lf = BAT.update.replace(/\r\n/g, "\n");
+    const sha = (from: number, to: number) => createHash("sha256").update(Buffer.from(lf.slice(from, to), "latin1")).digest("hex");
+    const lines = lf.split("\n");
+    let padEnd = 0;
+    let at = 0;
+    for (const l of lines) {
+      at += l.length + 1;
+      if (l.length > 10 && /^:+$/.test(l)) padEnd = at;
+    }
+    const bytePad = lf.indexOf(":: Byte pad (these 2 lines)\n");
     const end = lf.indexOf("\ngit pull\n") + "\ngit pull\n".length;
+    expect(padEnd).toBe(2839);
     expect(end).toBe(7123);
-    const sha = createHash("sha256").update(Buffer.from(lf.slice(0, end), "latin1")).digest("hex");
-    // sha256 of `git show c430787f:update.bat` through its `git pull` line.
-    expect(sha).toBe("538a0845ef4b739126ca6150d66930a8925e1677b7829909cf23bb6eee00983b");
+    expect(lf.slice(0, end).split("\n")).toHaveLength(147);
+    // sha256 of `git show c430787f:update.bat` over the same two ranges.
+    expect(sha(0, padEnd)).toBe("116b44b26fa5ef9e9613c63599e75c733871c4578cdf39a47d4b3d9e923f30bb");
+    expect(sha(bytePad, end)).toBe("bb4b65365d04d90102998a819eeed7de06b0e08cd7267280736180adb7317ada");
   });
 
   it("skips the pull only by making the `git rev-parse --git-dir` check above it fail, and undoes that first thing at :rebuild", () => {

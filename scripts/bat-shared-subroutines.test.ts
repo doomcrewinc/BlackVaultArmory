@@ -310,6 +310,41 @@ describe("all six batch scripts that read .env do it through the one shared :env
     expect(lines.slice(at + 2, check).filter((l) => l.includes('set "ACTIVE_DATA_DIR='))).toEqual([]);
   });
 
+  // The Windows harness runs update.bat with its input redirected, so it
+  // never reaches the question; these are the lines that decide it.
+  it("update.bat stops BEFORE `git pull` when the DATA_DIR folder is missing, and repoints DATA_DIR only on a yes typed at a console (default no)", () => {
+    const lines = linesOf(FILES.update).map(bare);
+    const pull = lines.indexOf("git pull");
+    const check = lines.indexOf("if not defined ACTIVE_DATA_DIR goto :preflight_done");
+    expect(check).toBeLessThan(pull);
+    expect(lines.slice(check + 1, check + 3)).toEqual([
+      'call :is_dir "!ACTIVE_DATA_DIR!"',
+      "if not defined IS_DIR goto :data_dir_missing",
+    ]);
+    const stop = lines.indexOf(":data_dir_missing");
+    expect(stop).toBeGreaterThan(pull);
+    const end = lines.indexOf("exit /b 1", stop);
+    expect(lines.slice(stop + 1, end).filter((l) => !l.startsWith("echo ")), "only echo lines, then pause").toEqual(["pause"]);
+
+    const legacy = extractBlock(FILES.update, "update.bat", "legacy_data_dir").split(/\r?\n/).filter((l) => l && !l.startsWith("::"));
+    const ask = legacy.indexOf("call :prompt_yes_no n");
+    expect(legacy.slice(ask - 5, ask + 3)).toEqual([
+      'set "YN=n"',
+      'powershell -NoProfile -NonInteractive -Command "if ([Console]::IsInputRedirected) { exit 1 } else { exit 0 }" >nul 2>&1',
+      "if errorlevel 1 goto :legacy_data_dir_answered",
+      "echo    If DATA_DIR names a disk or a share that is not fully mounted, answer n.",
+      'set "YN_Q=   Point DATA_DIR in .env at !LEGACY_DATA_DIR!?"',
+      "call :prompt_yes_no n",
+      ":legacy_data_dir_answered",
+      'if "!YN!"=="y" goto :legacy_data_dir_repoint',
+    ]);
+    // .env is written only after the yes.
+    const repoint = legacy.indexOf(":legacy_data_dir_repoint");
+    const writes = legacy.map((l, i) => (/\.env|BV_NEW_DATA_DIR/.test(l) && !l.startsWith("echo ") && !l.startsWith('set "YN_Q=') ? i : -1)).filter((i) => i !== -1);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const i of writes) expect(i, legacy[i]).toBeGreaterThan(repoint);
+  });
+
   it("the reader is the same in all six files, byte for byte, byte-order-mark lines included", () => {
     const install = envValueBlock(BAT["install.bat"]);
     // No copy holds the bytes of a byte-order mark: the mark is found by an ASCII-only search.
