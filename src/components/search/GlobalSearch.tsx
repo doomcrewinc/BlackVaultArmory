@@ -32,7 +32,7 @@ const EMPTY: SearchResults = {
 };
 const CATEGORIES: { key: keyof SearchResults; label: string }[] = [
   { key: "firearms", label: "FIREARMS" },
-  { key: "accessories", label: "ACCESSORIES" },
+  { key: "accessories", label: "PARTS & ATTACHMENTS" },
   { key: "ammo", label: "AMMO" },
   { key: "builds", label: "BUILDS" },
   { key: "gear", label: "GEAR" },
@@ -134,7 +134,7 @@ export function GlobalSearch() {
           ref={inputRef}
           value={q}
           onChange={handleChange}
-          placeholder="Search firearms, accessories, ammo, gear, supplies, kits…"
+          placeholder="Search firearms, parts, ammo, gear, supplies, kits…"
           className="flex-1 bg-transparent text-vault-text text-sm placeholder-vault-text-faint outline-none"
         />
         {q && (
