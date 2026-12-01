@@ -46,8 +46,8 @@
 :: (one with no recovery file) stops this script before anything is checked.
 ::
 :: THE RECOVERY FILE. Before step 4 this script prints, and writes to
-:: backups\restore-<time>-RECOVERY.txt, where the snapshot is and the commands
-:: that put it back by hand. A batch file cannot catch Ctrl-C or a closed
+:: backups\restore-<time>-RECOVERY.txt (and flushes to the disk), where the
+:: snapshot is and the commands that put it back by hand. A batch file cannot catch Ctrl-C or a closed
 :: window: if this script is interrupted, that file is all there is to say
 :: the install may be half restored. It is deleted when the restore succeeds
 :: or the automatic rollback has worked; while one exists, this script
@@ -501,6 +501,16 @@ call :start_app_or_warn
 >&2 echo ERROR: could not write the recovery file !BV_RECOVERY!, so the restore did not start. Nothing was changed.
 exit /b 1
 :recovery_written
+:: The recovery file has to survive a power cut during the restore: it is all
+:: that says the install may be half restored. cmd.exe cannot flush a file,
+:: so PowerShell opens it and flushes it to the disk (FileStream.Flush with
+:: flushToDisk, which is FlushFileBuffers), as restore.sh runs `sync`. A
+:: flush that fails is one WARNING: the file was written, only its
+:: durability is in doubt.
+set "BV_FLUSH_FILE=!CD!\!BV_RECOVERY!"
+powershell -NoProfile -NonInteractive -Command "try { $f = [IO.File]::Open($env:BV_FLUSH_FILE, 'Open', 'ReadWrite', 'ReadWrite'); try { $f.Flush($true) } finally { $f.Close() }; exit 0 } catch { exit 1 }" >nul 2>&1
+if errorlevel 1 >&2 echo WARNING: the recovery file !BV_RECOVERY! could not be flushed to the disk, so it may not be there yet. After a power cut during the restore it could be missing: the snapshot it names would still be in backups.
+set "BV_FLUSH_FILE="
 >&2 echo.
 >&2 echo If this script is interrupted from here on, the install may be half restored.
 >&2 echo How to put it back is in !CD!\!BV_RECOVERY!:

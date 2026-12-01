@@ -1728,6 +1728,24 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
     }
   });
 
+  it("the recovery file is flushed to the disk (FileStream.Flush(true): FlushFileBuffers) once it is written, before the handoff says ready — as restore.sh's sync", () => {
+    const at = code.indexOf(":recovery_written");
+    expect(at).toBeGreaterThan(0);
+    expect(code.slice(at, at + 5)).toEqual([
+      ":recovery_written",
+      // The path travels in the environment, not on the PowerShell command line.
+      'set "BV_FLUSH_FILE=!CD!\\!BV_RECOVERY!"',
+      "powershell -NoProfile -NonInteractive -Command \"try { $f = [IO.File]::Open($env:BV_FLUSH_FILE, 'Open', 'ReadWrite', 'ReadWrite'); try { $f.Flush($true) } finally { $f.Close() }; exit 0 } catch { exit 1 }\" >nul 2>&1",
+      "if errorlevel 1 >&2 echo WARNING: the recovery file !BV_RECOVERY! could not be flushed to the disk, so it may not be there yet. After a power cut during the restore it could be missing: the snapshot it names would still be in backups.",
+      'set "BV_FLUSH_FILE="',
+    ]);
+    // Written first (:write_recovery and the check that it exists), flushed, and only then handed over as ready.
+    const order = ["call :write_recovery", ':recovery_written', ">>\"!BV_HANDOFF!\" echo ready=1"].map((l) => code.indexOf(l));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(code.filter((l) => l.includes("Flush($true)"))).toHaveLength(1);
+  });
+
   it("the handoff's `ready` line is looked for in the file before the child phase says 'go on': if the write failed, the restore never runs", () => {
     // The script the user started takes `ready` to mean "the restore program ran". If the append failed and the child
     // still exited 0, the restore would run and its result would be thrown away: no start, no rollback, no message.
