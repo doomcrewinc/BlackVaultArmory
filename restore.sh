@@ -517,7 +517,19 @@ if [[ -n "$($COMPOSE ps --status running -q blackvault 2> /dev/null)" ]]; then
   if [[ "$LOCK_RC" -eq 2 && "$LOCK_STATUS" == *"state=held"* ]]; then
     PASSPHRASE=""
     printf '%s\n' "$LOCK_STATUS" >&2
-    die "a full backup is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when the backup has finished."
+    # The line ends with what the holder does (purpose=), as its lock says. A
+    # restore that was stopped leaves its lock behind, live until its
+    # heartbeat is 5 minutes old. A lock written by an image from before the
+    # lock named it says neither.
+    case "$LOCK_STATUS" in
+      *" purpose=restore"*)
+        die "a full restore is running, or one was stopped less than 5 minutes ago (the line above names it), so this restore did not start. Nothing was changed; BlackVault was not stopped. Run it again when that restore has finished, or 5 minutes after it was stopped."
+        ;;
+      *" purpose=backup"*)
+        die "a full backup is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when the backup has finished."
+        ;;
+    esac
+    die "a full backup or restore is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when it has finished."
   elif [[ "$LOCK_RC" -ne 0 ]]; then
     [[ -z "$LOCK_STATUS" ]] || printf '%s\n' "$LOCK_STATUS" >&2
     echo "WARNING: could not check whether a full backup is running (exit $LOCK_RC; an image from before this check answers like that). If one is running, stopping BlackVault ends it. Going on with the restore." >&2

@@ -215,7 +215,7 @@ describe("full-backup CLI (bundled, plain node)", () => {
   it("exits 2 when another backup holds the lock, and creates nothing", () => {
     const lock = path.join(backups, ".full-backup.lock");
     // This test process: alive for as long as the child runs.
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), hostname: os.hostname(), token: "holder" }));
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), hostname: os.hostname(), token: "holder", purpose: "backup" }));
     const r = cli(["--dir", backups]);
     expect(r.status).toBe(2);
     expect(r.stdout).toBe("");
@@ -285,14 +285,14 @@ describe("full-backup CLI (bundled, plain node)", () => {
       plant({ pid: process.pid, startedAt, hostname: os.hostname(), token: "holder" });
       const before = folder();
       const r = await status();
-      expect(r).toEqual({ status: 2, stdout: `BLACKVAULT_FULL_BACKUP_LOCK state=held pid=${process.pid} hostname=${os.hostname().replace(/[^A-Za-z0-9._:+-]/g, "?")} started=${startedAt}\n`, stderr: "" });
+      expect(r).toEqual({ status: 2, stdout: `BLACKVAULT_FULL_BACKUP_LOCK state=held pid=${process.pid} hostname=${os.hostname().replace(/[^A-Za-z0-9._:+-]/g, "?")} started=${startedAt} purpose=unknown\n`, stderr: "" });
       expect(r.stdout).not.toContain("holder"); // the token is nobody's business
       expect(folder()).toEqual(before);
     });
 
     it("a holder on another host: exit 2 while its heartbeat is fresh; exit 0 once it is over 5 minutes old — and the stale lock is left in place, not reclaimed", async () => {
       plant({ pid: 1, startedAt: "2026-10-03T03:15:00.000Z", hostname: "another-container", token: "theirs" }, 4 * 60_000);
-      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=another-container started=2026-10-03T03:15:00.000Z\n", stderr: "" });
+      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=another-container started=2026-10-03T03:15:00.000Z purpose=unknown\n", stderr: "" });
       plant({ pid: 1, startedAt: "2026-10-03T03:15:00.000Z", hostname: "another-container", token: "theirs" }, 6 * 60_000);
       const before = folder();
       expect(await status()).toEqual({ status: 0, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=free\n", stderr: "" });
@@ -308,9 +308,16 @@ describe("full-backup CLI (bundled, plain node)", () => {
 
     it("a lock with no usable owner and a fresh heartbeat: exit 2 with an unknown holder; what the file says is printed as plain words only", async () => {
       plant("not json");
-      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=0 hostname=unknown started=unknown\n", stderr: "" });
+      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=0 hostname=unknown started=unknown purpose=unknown\n", stderr: "" });
       plant({ pid: 1, startedAt: "soon\nERROR: forged line", hostname: "evil host;$(id)", token: "t" });
-      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=evil?host???id? started=soon?ERROR:?forged?line\n", stderr: "" });
+      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=evil?host???id? started=soon?ERROR:?forged?line purpose=unknown\n", stderr: "" });
+    });
+
+    it("the line ends with what the holder is doing, as its lock says: purpose=backup or purpose=restore (restore.sh words its refusal by it)", async () => {
+      plant({ pid: 1, startedAt: "2026-10-03T03:15:00.000Z", hostname: "another-container", token: "t", purpose: "restore" });
+      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=another-container started=2026-10-03T03:15:00.000Z purpose=restore\n", stderr: "" });
+      plant({ pid: 1, startedAt: "2026-10-03T03:15:00.000Z", hostname: "another-container", token: "t", purpose: "backup" });
+      expect(await status()).toEqual({ status: 2, stdout: "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=another-container started=2026-10-03T03:15:00.000Z purpose=backup\n", stderr: "" });
     });
 
     it("the lock cannot be read: exit 1 with one stderr line and nothing on stdout", async () => {

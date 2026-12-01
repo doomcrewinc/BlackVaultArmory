@@ -897,6 +897,7 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       try {
         const failure = await restore(source.archive).then(() => null, (e: unknown) => e);
         expect(failure).toBeInstanceOf(FullBackupAlreadyRunningError);
+        expect((failure as FullBackupAlreadyRunningError).purpose).toBe("backup");
         expect(coreHook.calls).toBe(0);
         expect(tree(rootB)).toEqual(before.files); // nothing staged, no marker
         expect(await storedRows()).toBe(before.rows);
@@ -916,6 +917,9 @@ describe.skipIf(!isPosix)(`runFullRestore against real ${ctx.pg ? "PostgreSQL" :
       await restore(source.archive);
       vi.restoreAllMocks();
       expect(backupDuringRestore).toBeInstanceOf(FullBackupAlreadyRunningError);
+      // The lock says what holds it: the refusal names the restore, not "another backup".
+      expect((backupDuringRestore as FullBackupAlreadyRunningError).purpose).toBe("restore");
+      expect((backupDuringRestore as Error).message).toMatch(/^A full restore is running \(pid /);
       // The lock is released afterwards: no lock file left, and a backup works again.
       expect(readdirSync(backups).filter((n) => n.includes("lock"))).toEqual([]);
       await expect(within(60_000, runFullBackup({ passphrase: PASS, dir: backups, now: new Date("2027-03-04T00:00:00Z"), env: { ...process.env, IMAGE_UPLOAD_DIR: rootB } as NodeJS.ProcessEnv }))).resolves.toMatchObject({ files: 3 });

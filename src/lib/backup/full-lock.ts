@@ -11,8 +11,10 @@ import path from "node:path";
  * apart from every other failure by `instanceof FullBackupAlreadyRunningError`,
  * never by message text.
  *
- * The file holds the owner's pid, start time and HOSTNAME, and the owner
+ * The file holds the owner's pid, start time, HOSTNAME and purpose (`backup`
+ * or `restore`: the restore engine takes the same lock), and the owner
  * refreshes its mtime every 30 s (the heartbeat) for as long as it holds it.
+ * The purpose only words messages; it plays no part in whether a lock is live.
  *
  * Is an existing lock live?
  * - Same hostname: live only while its pid is alive AND its heartbeat is
@@ -107,24 +109,39 @@ export const FULL_BACKUP_LOCK_HEARTBEAT_MS = 30_000;
 export const FULL_BACKUP_LOCK_STALE_MS = 5 * 60_000;
 const RECLAIM_GUARD_SUFFIX = ".reclaim";
 
-/** Another full backup holds the lock. CLI: exit 2. Settings button: HTTP 409. */
+/** What the holder of a lock is doing. */
+export type FullBackupLockPurpose = "backup" | "restore";
+/** As read from a lock file: `unknown` when the file names no purpose this version knows (an older image wrote it, or it is not written yet). */
+export type FullBackupLockHolderPurpose = FullBackupLockPurpose | "unknown";
+
+/** What is running, for the start of a message. */
+const RUNNING_TEXT: Record<FullBackupLockHolderPurpose, string> = {
+  backup: "Another full backup is already running",
+  restore: "A full restore is running",
+  unknown: "Another full backup or restore is already running",
+};
+
+/** Another full backup or restore holds the lock. CLI: exit 2. Settings button: HTTP 409. */
 export class FullBackupAlreadyRunningError extends Error {
   readonly code = "ALREADY_RUNNING" as const;
   /** The holder, as written in the lock file. `pid` 0 / `"unknown"` when the file names none. */
   readonly pid: number;
   readonly startedAt: string;
   readonly hostname: string;
+  readonly purpose: FullBackupLockHolderPurpose;
 
-  constructor(holder: { pid: number; startedAt: string; hostname: string }) {
+  constructor(holder: { pid: number; startedAt: string; hostname: string; purpose?: FullBackupLockHolderPurpose }) {
+    const purpose = holder.purpose ?? "unknown";
     super(
       holder.pid > 0
-        ? `Another full backup is already running (pid ${holder.pid} on ${holder.hostname}, started ${holder.startedAt}).`
-        : "Another full backup is already running.",
+        ? `${RUNNING_TEXT[purpose]} (pid ${holder.pid} on ${holder.hostname}, started ${holder.startedAt}).`
+        : `${RUNNING_TEXT[purpose]}.`,
     );
     this.name = "FullBackupAlreadyRunningError";
     this.pid = holder.pid;
     this.startedAt = holder.startedAt;
     this.hostname = holder.hostname;
+    this.purpose = purpose;
   }
 }
 
@@ -135,6 +152,8 @@ export interface FullBackupLockOptions {
   staleMs?: number;
   /** This machine's name, written into the lock and compared with an existing one. Default `os.hostname()`. */
   hostname?: string;
+  /** What the holder does, written into the lock for the messages of whoever finds it taken. Default `backup`. */
+  purpose?: FullBackupLockPurpose;
   /** Tests only: pause points that let a test force an interleaving between contenders. */
   hooks?: {
     /** After a stale reclaim guard was seen, before it is claimed. */
@@ -164,6 +183,7 @@ interface LockBody {
   startedAt: string;
   hostname: string | null;
   token: string;
+  purpose: FullBackupLockHolderPurpose;
 }
 
 /** Locks this process holds right now: lock path -> token. */
@@ -186,6 +206,7 @@ function parseLock(text: string): LockBody | null {
       startedAt: typeof body.startedAt === "string" ? body.startedAt : "unknown",
       hostname: typeof body.hostname === "string" && body.hostname.length > 0 ? body.hostname : null,
       token: typeof body.token === "string" ? body.token : "",
+      purpose: body.purpose === "backup" || body.purpose === "restore" ? body.purpose : "unknown",
     };
   } catch {
     return null;
@@ -234,11 +255,14 @@ function alreadyRunning(body: LockBody | null): FullBackupAlreadyRunningError {
     pid: body?.pid ?? 0,
     startedAt: body?.startedAt ?? "unknown",
     hostname: body?.hostname ?? "unknown",
+    purpose: body?.purpose ?? "unknown",
   });
 }
 
 /** What `fullBackupLockStatus` found. The holder is as written in the lock file: `pid` 0 / `"unknown"` when the file names none. */
-export type FullBackupLockStatus = { held: false } | { held: true; pid: number; startedAt: string; hostname: string };
+export type FullBackupLockStatus =
+  | { held: false }
+  | { held: true; pid: number; startedAt: string; hostname: string; purpose: FullBackupLockHolderPurpose };
 
 /**
  * Whether a live backup or restore holds the lock in `dir`, by the same rule
@@ -255,7 +279,7 @@ export async function fullBackupLockStatus(dir: string, opts: Pick<FullBackupLoc
   const verdict = await judge(lockPath, opts.hostname ?? os.hostname(), opts.staleMs ?? FULL_BACKUP_LOCK_STALE_MS);
   if (verdict.state !== "live") return { held: false };
   const holder = alreadyRunning(verdict.body);
-  return { held: true, pid: holder.pid, startedAt: holder.startedAt, hostname: holder.hostname };
+  return { held: true, pid: holder.pid, startedAt: holder.startedAt, hostname: holder.hostname, purpose: holder.purpose };
 }
 
 /**
@@ -340,7 +364,7 @@ async function claimStaleGuard(guardPath: string, token: string, staleMs: number
 
 /**
  * Takes the full-backup lock in `dir`. Rejects with
- * FullBackupAlreadyRunningError when a live backup holds it; with the
+ * FullBackupAlreadyRunningError when a live backup or restore holds it; with the
  * underlying fs error (ENOENT, EACCES, ...) when the folder is missing or not
  * writable.
  */
@@ -351,7 +375,7 @@ export async function acquireFullBackupLock(dir: string, opts: FullBackupLockOpt
   const lockPath = path.join(path.resolve(dir), FULL_BACKUP_LOCK_NAME);
   const guardPath = lockPath + RECLAIM_GUARD_SUFFIX;
   const token = randomBytes(8).toString("hex");
-  const text = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), hostname, token });
+  const text = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), hostname, token, purpose: opts.purpose ?? "backup" });
 
   const hold = (): FullBackupLock => {
     held.set(lockPath, token);

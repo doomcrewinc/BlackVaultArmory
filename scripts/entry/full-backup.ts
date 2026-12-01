@@ -41,10 +41,12 @@
  *             restore.sh asks this in the running app container before it
  *             stops the app. One stdout line, and the exit code says which:
  *               exit 0  BLACKVAULT_FULL_BACKUP_LOCK state=free
- *               exit 2  BLACKVAULT_FULL_BACKUP_LOCK state=held pid=<n> hostname=<name> started=<time>
+ *               exit 2  BLACKVAULT_FULL_BACKUP_LOCK state=held pid=<n> hostname=<name> started=<time> purpose=<p>
  *               exit 1  the lock could not be read (one stderr line, no stdout)
  *             pid, hostname and started are the holder's, as written in the
- *             lock file (0 / unknown when it names none); any character
+ *             lock file (0 / unknown when it names none); purpose is what the
+ *             holder does: backup, restore, or unknown (a lock written by an
+ *             image from before the lock named it); any character
  *             outside A-Z a-z 0-9 . _ : + - is shown as `?`. Not allowed
  *             together with --verify or --keep.
  *
@@ -69,7 +71,7 @@
  *             `WARNING: old backups were kept because this backup is incomplete`.
  *             The exit code is still 0.
  *
- * EXIT CODE   0 ok · 1 failed · 2 another backup is already running
+ * EXIT CODE   0 ok · 1 failed · 2 another backup (or a restore) is already running
  *             (--lock-status: 0 free · 1 could not tell · 2 held).
  *
  * Nothing here imports the database for --verify: the engine (and with it
@@ -158,7 +160,7 @@ async function main(): Promise<number> {
       console.log("BLACKVAULT_FULL_BACKUP_LOCK state=free");
       return EXIT_OK;
     }
-    console.log(`BLACKVAULT_FULL_BACKUP_LOCK state=held pid=${status.pid} hostname=${statusWord(status.hostname)} started=${statusWord(status.startedAt)}`);
+    console.log(`BLACKVAULT_FULL_BACKUP_LOCK state=held pid=${status.pid} hostname=${statusWord(status.hostname)} started=${statusWord(status.startedAt)} purpose=${status.purpose}`);
     return EXIT_ALREADY_RUNNING;
   }
 

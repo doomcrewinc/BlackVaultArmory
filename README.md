@@ -1770,7 +1770,7 @@ above it. Look at `WARNING:` lines even when the command succeeded.
 |---|---|
 | 0 | Done. |
 | 1 | Failed. One line says why. Nothing was deleted, and no half-written backup is left. |
-| 2 | Another full backup is already running. |
+| 2 | Another full backup, or a full restore, is already running. |
 
 Without `--passphrase-file` and without a terminal (cron, Task Scheduler) it stops at once with
 exit 1 instead of waiting for someone to type.
@@ -1905,7 +1905,8 @@ does, in this order:
    and nothing was changed. If a full backup is running when the restore gets here (the
    **Settings** button, `backup.sh`, a scheduled backup), the restore stops instead, before
    BlackVault is stopped: `ERROR: a full backup is running`. Nothing was changed; run the restore
-   again when the backup has finished.
+   again when the backup has finished. It says `a full restore is running` instead when another
+   restore holds the lock — one that runs, or one that was stopped less than 5 minutes ago.
 4. **Restores**, in a one-off container. The backup's files are written, encrypted with **this**
    install's key, into `uploads/.restore-<time>/`. The database records are replaced in one
    transaction. Then the current `images/` and `documents/` folders are moved into
