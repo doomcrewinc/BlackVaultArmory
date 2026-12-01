@@ -972,33 +972,52 @@ icacls ".env" /inheritance:r >nul 2>&1
 if errorlevel 1 set "ENV_ACL_FAILED=1"
 goto :eof
 
-:: :health_status - sets HEALTH from the Status column of `docker compose ps`:
-::   healthy     "Up 2 minutes (healthy)"
-::   unhealthy   "Up 2 minutes (unhealthy)"
-::   restarting  "Restarting (1) 4 seconds ago": the app stopped and Docker is
-::               starting it again
-::   exited      "Exited (1) 4 seconds ago"
-::   missing     the query worked and nothing is listed: no running container
+:: :health_status - sets HEALTH for the blackvault container. Mirrors
+:: container_health in scripts/compose-provider.sh: change them together.
+:: `%COMPOSE% ps -a -q blackvault` gives its id, and `docker inspect` (the
+:: template is BV_HEALTH_FORMAT in that file) prints "<state> <health>
+:: <one-off>" for each container: both answer on every Docker Compose this
+:: project supports (2.20 rejects a `docker compose ps --format` template).
+:: The id is asked for, not the container name, because a
+:: docker-compose.override.yml can rename it. -a also lists a stopped
+:: container, and `docker compose run` ones: the service's own is the one
+:: whose one-off label is False.
+::   healthy     running, and its health check passes
+::   unhealthy   running, and its health check fails
+::   restarting  the app stopped and Docker is starting it again
+::   exited      stopped (exited or dead)
+::   missing     the queries worked and there is no blackvault container
 :: and leaves it undefined for anything else: still starting, no health
-:: reported, or the query itself failed. A failed query says nothing about
-:: the container and is never taken for "missing": Docker Compose 2.20, the
-:: oldest version supported, does not accept the --format template (2.21
-:: does). The line BV-PS-OK is printed only when the query worked.
-:: The parentheses are part of the match, so "(unhealthy)" is
-:: never taken for "(healthy)". Mirrors container_health in
-:: scripts/compose-provider.sh: change them together.
+:: check, or a query that failed. A failed query says nothing about the
+:: container and is never taken for "missing". The line BV-PS-OK is
+:: printed only when the ps query worked; the inspect query worked when it
+:: printed a line (_HI).
 :health_status
 set "HEALTH="
-set "_HS="
+set "_HIDS="
 set "_HQ="
-for /f "usebackq delims=" %%S in (`%COMPOSE% ps --format "{{.Status}}" blackvault 2^>nul ^&^& echo BV-PS-OK`) do if "%%S"=="BV-PS-OK" (set "_HQ=1") else set "_HS=%%S"
+set "_HI="
+set "_HST="
+set "_HH="
+for /f "usebackq delims=" %%S in (`%COMPOSE% ps -a -q blackvault 2^>nul ^&^& echo BV-PS-OK`) do if "%%S"=="BV-PS-OK" (set "_HQ=1") else set "_HIDS=!_HIDS! %%S"
 if not defined _HQ goto :eof
-if not defined _HS set "HEALTH=missing"
-if not defined _HS goto :eof
-if not "!_HS:(healthy)=!"=="!_HS!" set "HEALTH=healthy"
-if not "!_HS:(unhealthy)=!"=="!_HS!" set "HEALTH=unhealthy"
-if "!_HS:~0,10!"=="Restarting" set "HEALTH=restarting"
-if "!_HS:~0,6!"=="Exited" set "HEALTH=exited"
+if not defined _HIDS set "HEALTH=missing"
+if not defined _HIDS goto :eof
+for /f "tokens=1-3" %%A in ('docker inspect --format "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}}" !_HIDS! 2^>nul') do (
+  set "_HI=1"
+  if "%%C"=="False" if not defined _HST (
+    set "_HST=%%A"
+    set "_HH=%%B"
+  )
+)
+if not defined _HST if defined _HI set "HEALTH=missing"
+if not defined _HST goto :eof
+if "!_HST!"=="restarting" set "HEALTH=restarting"
+if "!_HST!"=="exited" set "HEALTH=exited"
+if "!_HST!"=="dead" set "HEALTH=exited"
+if not "!_HST!"=="running" goto :eof
+if "!_HH!"=="healthy" set "HEALTH=healthy"
+if "!_HH!"=="unhealthy" set "HEALTH=unhealthy"
 goto :eof
 
 :: :valid_public_url VAR - errorlevel 0 when the value of VAR is

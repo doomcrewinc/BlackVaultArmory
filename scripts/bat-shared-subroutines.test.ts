@@ -193,36 +193,65 @@ describe("static proof: a for /f character check on a typed or .env value comes 
 });
 
 /**
- * The health wait reads the Status column of `docker compose ps`, e.g.
- * "Up 2 minutes (unhealthy)". Matching the bare word healthy takes that for
- * success; the parentheses must be part of the match.
+ * The health wait finds the app container with `docker compose ps -a -q
+ * blackvault` and reads it with `docker inspect`, the same template as
+ * container_health in scripts/compose-provider.sh. Docker Compose 2.20, the
+ * oldest supported, refuses a `ps --format` template, so none is used. The
+ * health word is compared whole: "unhealthy" is never taken for "healthy".
  */
-describe("the health wait matches the status word with its parentheses", () => {
-  it.each(["install", "update"] as const)("%s.bat", (fileName) => {
+describe("the health wait reads the app container's state with docker inspect", () => {
+  const SH = readFileSync(path.join(ROOT, "scripts", "compose-provider.sh"), "utf8");
+  const shFormat = /^BV_HEALTH_FORMAT='([^']*)'$/m.exec(SH)?.[1];
+
+  it.each(["install", "update"] as const)("%s.bat: no `ps --format`, and healthy and unhealthy are whole-word matches", (fileName) => {
     const lines = linesOf(FILES[fileName]).map(bare).filter((l) => !l.startsWith("::"));
+    expect(lines.filter((l) => /\bps\b[^|]*--format/.test(l))).toEqual([]);
     const mentions = lines.filter((l) => /healthy/i.test(l) && !/(^|\s)echo\s/.test(l) && !/^\s*set "STATUS=/.test(l) && !/^if (not )?"!HEALTH!"==/.test(l));
     expect(mentions).toEqual([
-      'if not "!_HS:(healthy)=!"=="!_HS!" set "HEALTH=healthy"',
-      'if not "!_HS:(unhealthy)=!"=="!_HS!" set "HEALTH=unhealthy"',
+      'if "!_HH!"=="healthy" set "HEALTH=healthy"',
+      'if "!_HH!"=="unhealthy" set "HEALTH=unhealthy"',
     ]);
     expect(lines.filter((l) => /findstr[^|]*healthy/i.test(l))).toEqual([]);
   });
 
-  it(":health_status tells a container that restarts, has exited or is missing from one that is still starting", () => {
+  it("scripts/compose-provider.sh asks only for the id, then inspects it with BV_HEALTH_FORMAT", () => {
+    const code = SH.split("\n").filter((l) => !/^\s*#/.test(l));
+    expect(code.filter((l) => /\bps\b.*--format/.test(l))).toEqual([]);
+    expect(SH).toContain("ids=$($COMPOSE ps -a -q blackvault 2>/dev/null)");
+    expect(SH).toContain('info=$(docker inspect --format "$BV_HEALTH_FORMAT" $ids 2>/dev/null) || true');
+    expect(shFormat).toBe("{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}}");
+  });
+
+  it(':health_status: the id from `ps -a -q`, the inspect template of scripts/compose-provider.sh, the app\'s own container (one-off False), and a failed query is never "missing"', () => {
     const lines = extract("install", "health_status").split(/\r?\n/).filter((l) => !l.startsWith("::"));
-    // A query that FAILED (no BV-PS-OK line) leaves HEALTH undefined: it is never "missing".
+    // A ps query that FAILED (no BV-PS-OK line) leaves HEALTH undefined.
     const query = lines.findIndex((l) => l.startsWith('for /f "usebackq delims=" %%S in (`%COMPOSE% ps '));
-    expect(lines.slice(query - 1, query + 4)).toEqual([
-      'set "_HQ="',
-      'for /f "usebackq delims=" %%S in (`%COMPOSE% ps --format "{{.Status}}" blackvault 2^>nul ^&^& echo BV-PS-OK`) do if "%%S"=="BV-PS-OK" (set "_HQ=1") else set "_HS=%%S"',
+    expect(lines.slice(query, query + 4)).toEqual([
+      'for /f "usebackq delims=" %%S in (`%COMPOSE% ps -a -q blackvault 2^>nul ^&^& echo BV-PS-OK`) do if "%%S"=="BV-PS-OK" (set "_HQ=1") else set "_HIDS=!_HIDS! %%S"',
       "if not defined _HQ goto :eof",
-      'if not defined _HS set "HEALTH=missing"',
-      "if not defined _HS goto :eof",
+      'if not defined _HIDS set "HEALTH=missing"',
+      "if not defined _HIDS goto :eof",
     ]);
-    expect(lines).toContain('if "!_HS:~0,10!"=="Restarting" set "HEALTH=restarting"');
-    expect(lines).toContain('if "!_HS:~0,6!"=="Exited" set "HEALTH=exited"');
-    expect("Restarting").toHaveLength(10);
-    expect("Exited").toHaveLength(6);
+    // An inspect that printed nothing (_HI undefined) leaves HEALTH undefined too.
+    const inspect = query + 4;
+    expect(lines[inspect]).toBe(`for /f "tokens=1-3" %%A in ('docker inspect --format "${shFormat}" !_HIDS! 2^>nul') do (`);
+    expect(lines.slice(inspect + 1, inspect + 16)).toEqual([
+      '  set "_HI=1"',
+      '  if "%%C"=="False" if not defined _HST (',
+      '    set "_HST=%%A"',
+      '    set "_HH=%%B"',
+      "  )",
+      ")",
+      'if not defined _HST if defined _HI set "HEALTH=missing"',
+      "if not defined _HST goto :eof",
+      'if "!_HST!"=="restarting" set "HEALTH=restarting"',
+      'if "!_HST!"=="exited" set "HEALTH=exited"',
+      'if "!_HST!"=="dead" set "HEALTH=exited"',
+      'if not "!_HST!"=="running" goto :eof',
+      'if "!_HH!"=="healthy" set "HEALTH=healthy"',
+      'if "!_HH!"=="unhealthy" set "HEALTH=unhealthy"',
+      "goto :eof",
+    ]);
   });
 
   it.each([
@@ -308,6 +337,41 @@ describe("all six batch scripts that read .env do it through the one shared :env
     const check = lines.indexOf("if not defined ACTIVE_DATA_DIR goto :preflight_done");
     expect(check).toBeGreaterThan(at);
     expect(lines.slice(at + 2, check).filter((l) => l.includes('set "ACTIVE_DATA_DIR='))).toEqual([]);
+  });
+
+  // The Windows harness runs update.bat with its input redirected, so it
+  // never reaches the question; these are the lines that decide it.
+  it("update.bat stops BEFORE `git pull` when the DATA_DIR folder is missing, and repoints DATA_DIR only on a yes typed at a console (default no)", () => {
+    const lines = linesOf(FILES.update).map(bare);
+    const pull = lines.indexOf("git pull");
+    const check = lines.indexOf("if not defined ACTIVE_DATA_DIR goto :preflight_done");
+    expect(check).toBeLessThan(pull);
+    expect(lines.slice(check + 1, check + 3)).toEqual([
+      'call :is_dir "!ACTIVE_DATA_DIR!"',
+      "if not defined IS_DIR goto :data_dir_missing",
+    ]);
+    const stop = lines.indexOf(":data_dir_missing");
+    expect(stop).toBeGreaterThan(pull);
+    const end = lines.indexOf("exit /b 1", stop);
+    expect(lines.slice(stop + 1, end).filter((l) => !l.startsWith("echo ")), "only echo lines, then pause").toEqual(["pause"]);
+
+    const legacy = extractBlock(FILES.update, "update.bat", "legacy_data_dir").split(/\r?\n/).filter((l) => l && !l.startsWith("::"));
+    const ask = legacy.indexOf("call :prompt_yes_no n");
+    expect(legacy.slice(ask - 5, ask + 3)).toEqual([
+      'set "YN=n"',
+      'powershell -NoProfile -NonInteractive -Command "if ([Console]::IsInputRedirected) { exit 1 } else { exit 0 }" >nul 2>&1',
+      "if errorlevel 1 goto :legacy_data_dir_answered",
+      "echo    If DATA_DIR names a disk or a share that is not fully mounted, answer n.",
+      'set "YN_Q=   Point DATA_DIR in .env at !LEGACY_DATA_DIR!?"',
+      "call :prompt_yes_no n",
+      ":legacy_data_dir_answered",
+      'if "!YN!"=="y" goto :legacy_data_dir_repoint',
+    ]);
+    // .env is written only after the yes.
+    const repoint = legacy.indexOf(":legacy_data_dir_repoint");
+    const writes = legacy.map((l, i) => (/\.env|BV_NEW_DATA_DIR/.test(l) && !l.startsWith("echo ") && !l.startsWith('set "YN_Q=') ? i : -1)).filter((i) => i !== -1);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const i of writes) expect(i, legacy[i]).toBeGreaterThan(repoint);
   });
 
   it("the reader is the same in all six files, byte for byte, byte-order-mark lines included", () => {

@@ -86,6 +86,8 @@ if "!DB_PROVIDER!"=="unreadable" goto :provider_unreadable
 :: provider is used.
 call :provider_from_env
 if not defined ACTIVE_DATA_DIR goto :preflight_done
+call :is_dir "!ACTIVE_DATA_DIR!"
+if not defined IS_DIR goto :data_dir_missing
 if /i "!DB_PROVIDER!"=="sqlite" goto :preflight_sqlite
 
 :: PostgreSQL keeps its cluster in DATA_DIR\postgres. DATA_DIR is never
@@ -109,33 +111,31 @@ if exist "!DB_PATH!" (
 echo WARNING: No database found at expected location:
 echo    !DB_PATH!
 echo.
-:: Check legacy locations (SQLite installs only)
-set "LEGACY_DATA_DIR="
-if exist "data\db\vault.db" set "LEGACY_DATA_DIR=!CD!\data"
-if not defined LEGACY_DATA_DIR if exist "!USERPROFILE!\.blackvault\db\vault.db" set "LEGACY_DATA_DIR=!USERPROFILE!\.blackvault"
-if not defined LEGACY_DATA_DIR (
-  echo    No existing database found in any known location.
-  echo    This may be a fresh install - continuing.
-  goto :preflight_done
-)
-echo    Data found at: !LEGACY_DATA_DIR!\db\vault.db
-echo    Auto-updating DATA_DIR in .env:
-echo      from: !ACTIVE_DATA_DIR!
-echo      to:   !LEGACY_DATA_DIR!
-copy /Y ".env" ".env.bak" >nul
+call :legacy_data_dir
 if errorlevel 1 goto :env_update_failed
-:: Rewrite the DATA_DIR line, in any form :env_value reads.
-:: The new path goes through the environment, not quoting.
-set "BV_NEW_DATA_DIR=!LEGACY_DATA_DIR!"
-powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $p = Join-Path (Get-Location) '.env'; $l = [IO.File]::ReadAllLines($p) | ForEach-Object { if ($_ -match '^\s*(export\s+)?DATA_DIR\s*=') { 'DATA_DIR=' + $env:BV_NEW_DATA_DIR } else { $_ } }; [IO.File]::WriteAllLines($p, [string[]]$l)"
-if errorlevel 1 goto :env_update_failed
-set "BV_NEW_DATA_DIR="
-set "ACTIVE_DATA_DIR=!LEGACY_DATA_DIR!"
-echo    .env updated, backup in .env.bak. Continuing update...
-echo.
 
 :preflight_done
 echo.
+:: What the preflight above does, in order:
+::   - DATA_DIR names a folder that does not exist: :data_dir_missing stops
+::     the update before the pull, and .env is not changed. Such a folder
+::     is most often a disk or a network share that is not mounted.
+::   - PostgreSQL: the cluster is looked for in DATA_DIR\postgres, and
+::     DATA_DIR is never changed.
+::   - SQLite with no database in DATA_DIR: :legacy_data_dir, near the
+::     end of this file, looks in the legacy folders and repoints DATA_DIR
+::     only when someone at a console answers yes (default no). With the
+::     input redirected nobody is asked and .env is left as it is.
+:: The checks are subroutines, and this comment is sized to fit, because
+:: the lines from the landing pad through `git pull` have a fixed byte
+:: count and line count: an older update.bat resumes this file at the
+:: byte just past its own `git pull` line (see below `git pull`).
+:: Any edit above `git pull` must keep both counts, which
+:: scripts/update-bat-landing-pad.test.ts checks: make this comment
+:: shorter or longer by the bytes the edit added or removed, and keep
+:: its number of lines the same.
+::
+::
 
 :: Byte pad (these 2 lines)
 call :clear_eol_only_change
@@ -516,7 +516,7 @@ echo ERROR: could not write BLACKVAULT_SOURCE=image to .env. Set it by hand.
 echo.
 echo Waiting for health check...
 :: Polled for up to two minutes, as in update.sh: the app healthcheck runs
-:: every 30s, so right after `up -d` the status is "health: starting". The
+:: every 30s, so right after `up -d` its health is "starting". The
 :: app logs the first-time setup token while it starts, so once it is
 :: healthy :show_setup_token below finds the token in the log.
 :: Only the status word "healthy" ends the wait: "unhealthy" and "starting"
@@ -685,6 +685,20 @@ exit /b 1
 :data_dir_unreadable
 echo ERROR: .env holds a DATA_DIR line this script does not read: see the Note
 echo        above. Correct it and run update.bat again.
+echo        Nothing was rebuilt or restarted.
+pause
+exit /b 1
+
+:: The folder DATA_DIR names does not exist: most often a disk or a network
+:: share that is not mounted. Starting the app would create a new, empty
+:: database there, and repointing .env would last beyond the next mount.
+:: Stop before the pull, with .env as it is.
+:data_dir_missing
+echo ERROR: the data folder that DATA_DIR in .env names does not exist:
+echo          !ACTIVE_DATA_DIR!
+echo        If it is on a disk or a network share, is that mounted? Mount it and
+echo        run update.bat again. If the data has moved, set DATA_DIR in .env to
+echo        the folder that holds it. .env was not changed.
 echo        Nothing was rebuilt or restarted.
 pause
 exit /b 1
@@ -1044,33 +1058,101 @@ for %%I in ("%~1") do set "_ATTR=%%~aI"
 if defined _ATTR if /i "!_ATTR:~0,1!"=="d" set "IS_DIR=1"
 goto :eof
 
-:: :health_status - sets HEALTH from the Status column of `docker compose ps`:
-::   healthy     "Up 2 minutes (healthy)"
-::   unhealthy   "Up 2 minutes (unhealthy)"
-::   restarting  "Restarting (1) 4 seconds ago": the app stopped and Docker is
-::               starting it again
-::   exited      "Exited (1) 4 seconds ago"
-::   missing     the query worked and nothing is listed: no running container
+:: :legacy_data_dir - the folder DATA_DIR names exists and holds no SQLite
+:: database. Looks for one in the legacy locations and repoints DATA_DIR in
+:: .env at it only when someone at a console answers yes (default no): a
+:: disk or share that is not fully mounted must not move .env for good. With
+:: the input redirected (Task Scheduler, a pipe) nobody is asked and .env is
+:: left as it is. Mirrors the legacy check in update.sh. errorlevel 1 only
+:: when .env could not be written.
+:legacy_data_dir
+set "LEGACY_DATA_DIR="
+if exist "data\db\vault.db" set "LEGACY_DATA_DIR=!CD!\data"
+if not defined LEGACY_DATA_DIR if exist "!USERPROFILE!\.blackvault\db\vault.db" set "LEGACY_DATA_DIR=!USERPROFILE!\.blackvault"
+if defined LEGACY_DATA_DIR goto :legacy_data_dir_found
+echo    No existing database found in any known location.
+echo    This may be a fresh install - continuing.
+exit /b 0
+:legacy_data_dir_found
+echo    A database was found in another folder: !LEGACY_DATA_DIR!\db\vault.db
+set "YN=n"
+powershell -NoProfile -NonInteractive -Command "if ([Console]::IsInputRedirected) { exit 1 } else { exit 0 }" >nul 2>&1
+if errorlevel 1 goto :legacy_data_dir_answered
+echo    If DATA_DIR names a disk or a share that is not fully mounted, answer n.
+set "YN_Q=   Point DATA_DIR in .env at !LEGACY_DATA_DIR!?"
+call :prompt_yes_no n
+:legacy_data_dir_answered
+if "!YN!"=="y" goto :legacy_data_dir_repoint
+echo WARNING: DATA_DIR in .env is left unchanged (!ACTIVE_DATA_DIR!).
+echo    If the database in !LEGACY_DATA_DIR! is your data, set this line in
+echo    .env by hand and run update.bat again:
+echo      DATA_DIR=!LEGACY_DATA_DIR!
+echo    Continuing update...
+echo.
+exit /b 0
+:legacy_data_dir_repoint
+echo    Repointing DATA_DIR in .env:
+echo      from: !ACTIVE_DATA_DIR!
+echo      to:   !LEGACY_DATA_DIR!
+copy /Y ".env" ".env.bak" >nul
+if errorlevel 1 exit /b 1
+:: Rewrite the DATA_DIR line, in any form :env_value reads.
+:: The new path goes through the environment, not quoting.
+set "BV_NEW_DATA_DIR=!LEGACY_DATA_DIR!"
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $p = Join-Path (Get-Location) '.env'; $l = [IO.File]::ReadAllLines($p) | ForEach-Object { if ($_ -match '^\s*(export\s+)?DATA_DIR\s*=') { 'DATA_DIR=' + $env:BV_NEW_DATA_DIR } else { $_ } }; [IO.File]::WriteAllLines($p, [string[]]$l)"
+if errorlevel 1 exit /b 1
+set "BV_NEW_DATA_DIR="
+set "ACTIVE_DATA_DIR=!LEGACY_DATA_DIR!"
+echo    .env updated, backup in .env.bak. Continuing update...
+echo.
+exit /b 0
+
+:: :health_status - sets HEALTH for the blackvault container. Mirrors
+:: container_health in scripts/compose-provider.sh: change them together.
+:: `%COMPOSE% ps -a -q blackvault` gives its id, and `docker inspect` (the
+:: template is BV_HEALTH_FORMAT in that file) prints "<state> <health>
+:: <one-off>" for each container: both answer on every Docker Compose this
+:: project supports (2.20 rejects a `docker compose ps --format` template).
+:: The id is asked for, not the container name, because a
+:: docker-compose.override.yml can rename it. -a also lists a stopped
+:: container, and `docker compose run` ones: the service's own is the one
+:: whose one-off label is False.
+::   healthy     running, and its health check passes
+::   unhealthy   running, and its health check fails
+::   restarting  the app stopped and Docker is starting it again
+::   exited      stopped (exited or dead)
+::   missing     the queries worked and there is no blackvault container
 :: and leaves it undefined for anything else: still starting, no health
-:: reported, or the query itself failed. A failed query says nothing about
-:: the container and is never taken for "missing": Docker Compose 2.20, the
-:: oldest version supported, does not accept the --format template (2.21
-:: does). The line BV-PS-OK is printed only when the query worked.
-:: The parentheses are part of the match, so "(unhealthy)" is
-:: never taken for "(healthy)". Mirrors container_health in
-:: scripts/compose-provider.sh: change them together.
+:: check, or a query that failed. A failed query says nothing about the
+:: container and is never taken for "missing". The line BV-PS-OK is
+:: printed only when the ps query worked; the inspect query worked when it
+:: printed a line (_HI).
 :health_status
 set "HEALTH="
-set "_HS="
+set "_HIDS="
 set "_HQ="
-for /f "usebackq delims=" %%S in (`%COMPOSE% ps --format "{{.Status}}" blackvault 2^>nul ^&^& echo BV-PS-OK`) do if "%%S"=="BV-PS-OK" (set "_HQ=1") else set "_HS=%%S"
+set "_HI="
+set "_HST="
+set "_HH="
+for /f "usebackq delims=" %%S in (`%COMPOSE% ps -a -q blackvault 2^>nul ^&^& echo BV-PS-OK`) do if "%%S"=="BV-PS-OK" (set "_HQ=1") else set "_HIDS=!_HIDS! %%S"
 if not defined _HQ goto :eof
-if not defined _HS set "HEALTH=missing"
-if not defined _HS goto :eof
-if not "!_HS:(healthy)=!"=="!_HS!" set "HEALTH=healthy"
-if not "!_HS:(unhealthy)=!"=="!_HS!" set "HEALTH=unhealthy"
-if "!_HS:~0,10!"=="Restarting" set "HEALTH=restarting"
-if "!_HS:~0,6!"=="Exited" set "HEALTH=exited"
+if not defined _HIDS set "HEALTH=missing"
+if not defined _HIDS goto :eof
+for /f "tokens=1-3" %%A in ('docker inspect --format "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}}" !_HIDS! 2^>nul') do (
+  set "_HI=1"
+  if "%%C"=="False" if not defined _HST (
+    set "_HST=%%A"
+    set "_HH=%%B"
+  )
+)
+if not defined _HST if defined _HI set "HEALTH=missing"
+if not defined _HST goto :eof
+if "!_HST!"=="restarting" set "HEALTH=restarting"
+if "!_HST!"=="exited" set "HEALTH=exited"
+if "!_HST!"=="dead" set "HEALTH=exited"
+if not "!_HST!"=="running" goto :eof
+if "!_HH!"=="healthy" set "HEALTH=healthy"
+if "!_HH!"=="unhealthy" set "HEALTH=unhealthy"
 goto :eof
 
 :: :valid_public_url VAR - errorlevel 0 when the value of VAR is

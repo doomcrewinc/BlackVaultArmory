@@ -134,7 +134,8 @@ case "$*" in
 esac
 case "$*" in
   "compose version --short") echo 2.30.1 ;;
-  "compose ps"*) echo "Up 3 seconds (healthy)" ;;
+  "compose ps -a -q blackvault") echo bvapp0000001 ;;
+  "inspect --format "*) echo "running healthy False" ;;
   "image inspect"*) [ -z "\${BV_STUB_NO_LOCAL_IMAGE:-}" ] || exit 1 ;;
 esac
 exit 0

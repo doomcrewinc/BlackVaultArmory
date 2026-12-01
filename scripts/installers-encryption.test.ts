@@ -55,8 +55,9 @@ function copyTree(dest: string, files = TREE) {
 }
 
 /**
- * The docker stub. `compose version --short` → 2.30.1; `compose ps` →
- * BV_STUB_PS_STATUS (default: healthy); `compose exec -T db pg_dump` → a fake dump; the rotation CLI
+ * The docker stub. `compose version --short` → 2.30.1; `compose ps -a -q
+ * blackvault` → the app container's id, and `inspect --format` on it →
+ * BV_STUB_HEALTH (default: running healthy); `compose exec -T db pg_dump` → a fake dump; the rotation CLI
  * (rotate-key.sh) exits BV_STUB_ROTATE_EXIT (default 0) and its --probe
  * prints BV_STUB_PROBE (default OLD); BV_STUB_FAIL_ON=<word>
  * fails any call containing that word. `compose up -d` with no service (the
@@ -81,15 +82,31 @@ case "$*" in
   *"rotate-encryption-key.mjs --probe"*) echo "\${BV_STUB_PROBE:-OLD}" ;;
   *"rotate-encryption-key.mjs"*) [ -n "$BV_STUB_ROTATE_STDERR" ] && echo "$BV_STUB_ROTATE_STDERR" >&2; exit "\${BV_STUB_ROTATE_EXIT:-0}" ;;
   "compose version --short") echo 2.30.1 ;;
-  "compose ps"*)
-    # BV_STUB_PS_FAIL=always: the query itself fails every time (Compose 2.20 rejects the Go template).
+  # The query of the older update.sh in scripts/fixtures (Compose 2.21+
+  # answers it). The current scripts never send it.
+  "compose ps --format {{"*) echo "Up 3 seconds (healthy)" ;;
+  "compose ps -a -q blackvault")
+    # BV_STUB_PS_FAIL=always: the query itself fails every time (Docker does not answer).
     # BV_STUB_PS_FAIL_FILE: a file holding how many more times it fails before it answers.
-    if [ "\${BV_STUB_PS_FAIL:-}" = always ]; then echo 'format value "{{.Status}}" could not be parsed' >&2; exit 1; fi
+    if [ "\${BV_STUB_PS_FAIL:-}" = always ]; then echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
     if [ -n "\${BV_STUB_PS_FAIL_FILE:-}" ] && [ -s "\$BV_STUB_PS_FAIL_FILE" ]; then
       left=$(cat "\$BV_STUB_PS_FAIL_FILE")
-      if [ "\$left" -gt 0 ]; then echo $((left - 1)) > "\$BV_STUB_PS_FAIL_FILE"; echo 'format value "{{.Status}}" could not be parsed' >&2; exit 1; fi
+      if [ "\$left" -gt 0 ]; then echo $((left - 1)) > "\$BV_STUB_PS_FAIL_FILE"; echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
     fi
-    echo "\${BV_STUB_PS_STATUS-Up 3 seconds (healthy)}" ;;
+    # BV_STUB_ONEOFF=1: a \`docker compose run\` container is listed first.
+    [ "\${BV_STUB_ONEOFF:-}" = 1 ] && echo bvrun0000001
+    # BV_STUB_HEALTH set and empty: no blackvault container.
+    if [ -z "\${BV_STUB_HEALTH+set}" ] || [ -n "\$BV_STUB_HEALTH" ]; then echo bvapp0000001; fi ;;
+  "inspect --format "*)
+    # BV_HEALTH_FORMAT (scripts/compose-provider.sh): "<state> <health> <one-off>".
+    # BV_STUB_HEALTH: the service container's "<state> <health>" (default: running healthy).
+    [ "\${BV_STUB_INSPECT_FAIL:-}" = 1 ] && { echo 'Error: No such object' >&2; exit 1; }
+    for id in "\$@"; do
+      case "\$id" in
+        bvrun0000001) echo "running none True" ;;
+        bvapp0000001) echo "\${BV_STUB_HEALTH-running healthy} False" ;;
+      esac
+    done ;;
   "compose logs"*) [ -n "\${BV_STUB_LOGS_FILE:-}" ] && cat "\$BV_STUB_LOGS_FILE" ;;
   "compose exec -T db pg_dump"*) echo "-- stub pg_dump of blackvault" ;;
   "compose up -d")
@@ -139,8 +156,9 @@ async function runAndInterrupt(dir: string, script: string, input: string, signa
   return { code, out, sawOverride };
 }
 
-function run(dir: string, script: string, input: string, env: Record<string, string> = {}) {
-  const r = spawnSync("bash", [script], {
+/** Runs `command args` in `dir` with the test's PATH, home and git identity. */
+function spawnScript(dir: string, command: string, args: string[], input: string, env: Record<string, string>) {
+  const r = spawnSync(command, args, {
     cwd: dir,
     input,
     encoding: "utf8",
@@ -154,10 +172,51 @@ function run(dir: string, script: string, input: string, env: Record<string, str
     timeout: 60_000,
   });
   return {
+    error: r.error,
     code: r.status,
     out: `${r.stdout}${r.stderr}`,
     calls: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8") : "",
   };
+}
+
+function run(dir: string, script: string, input: string, env: Record<string, string> = {}) {
+  return spawnScript(dir, "bash", [script], input, env);
+}
+
+/**
+ * Python's pty module, so a script's standard input IS a terminal ([ -t 0 ]).
+ * The whole input is written up front: the terminal queues it, and each
+ * `read` takes one line. The terminal echoes it and writes "\r\n"; the
+ * output is returned with "\n".
+ */
+const PTY_RUNNER = `
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+os.write(fd, sys.stdin.buffer.read())
+out = b""
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+_, status = os.waitpid(pid, 0)
+sys.stdout.buffer.write(out)
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+
+/** The interpreter itself, found on this process's PATH (a pyenv shim needs its own PATH). */
+const PYTHON = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout?.trim() ?? "";
+
+function runTty(dir: string, script: string, input: string, env: Record<string, string> = {}) {
+  if (!PYTHON) throw new Error("python3 is needed to run a script at a terminal");
+  const r = spawnScript(dir, PYTHON, ["-c", PTY_RUNNER, "bash", script], input, env);
+  if (r.error) throw r.error;
+  return { ...r, out: r.out.replace(/\r\n/g, "\n") };
 }
 
 /** A configured SQLite install with a database file, as install.sh leaves it. */
@@ -280,23 +339,76 @@ describe("install.sh", () => {
 });
 
 /**
- * The health wait reads the Status column of `docker compose ps`:
- * "Up 2 minutes (healthy)", "(unhealthy)" or "(health: starting)". `sleep` is
- * stubbed so the full 60-poll wait runs in no time.
+ * The health wait finds the app container with `docker compose ps -a -q
+ * blackvault` and reads its state and health with `docker inspect`
+ * (BV_STUB_HEALTH: "running healthy", "running unhealthy", "running
+ * starting", "restarting none", ...). No `ps --format` template is sent:
+ * Docker Compose 2.20, the oldest supported, refuses one. `sleep` is stubbed
+ * so the full 60-poll wait runs in no time.
  */
 describe("health wait: only the status word healthy is success", () => {
   const stubSleep = () => fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const polls = (c: string) => callLines(c).filter((l) => l.startsWith("compose ps")).length;
 
-  it.each([
+  /** Each health-wait case runs against both scripts: install.sh answers its questions, update.sh only confirms the URL. */
+  const BOTH_SCRIPTS: Array<[string, string]> = [
     ["install.sh", INSTALL_ANSWERS],
     ["update.sh", "\n"],
-  ])("%s: unhealthy is not reported as running, the output says unhealthy, and the exit status is 1", (script, answers) => {
+  ];
+  /** A fresh clone (with a configured install for update.sh), instant sleeps, then the script run. */
+  function runAfterSetup(script: string, answers: string, env: Record<string, string> = {}) {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
     stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_PS_STATUS: "Up 2 minutes (unhealthy)" });
+    return run(dir, script, answers, env);
+  }
+
+  it.each(BOTH_SCRIPTS)("%s: asks Compose only for the container id (no --format template, which Compose 2.20 refuses), then docker inspect on that id, not on a container name", (script, answers) => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    const r = run(dir, script, answers);
+    expect(r.code, r.out).toBe(0);
+    const lines = callLines(r.calls);
+    expect(lines.filter((l) => l.startsWith("compose ps"))).toEqual(["compose ps -a -q blackvault"]);
+    expect(lines.filter((l) => l.startsWith("inspect"))).toEqual([
+      "inspect --format {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}} bvapp0000001",
+    ]);
+    expect(r.out).not.toContain("did not become healthy");
+  });
+
+  it.each(BOTH_SCRIPTS)("%s: a `docker compose run` container listed first is not the app: its state is ignored", (script, answers) => {
+    const dir = path.join(tmp, "app");
+    copyTree(dir);
+    if (script === "update.sh") sqliteInstall(dir);
+    stubSleep();
+    // The one-off is "running none True"; the app is unhealthy.
+    const r = run(dir, script, answers, { BV_STUB_ONEOFF: "1", BV_STUB_HEALTH: "running unhealthy" });
+    expect(r.code, r.out).toBe(1);
+    expect(callLines(r.calls)).toContain(
+      "inspect --format {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels `com.docker.compose.oneoff`}} bvrun0000001 bvapp0000001",
+    );
+    expect(r.out).toMatch(/unhealthy/i);
+  });
+
+  it.each(BOTH_SCRIPTS)("%s: only a `docker compose run` container is there: no app container, a failed start after three sightings", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_ONEOFF: "1", BV_STUB_HEALTH: "" });
+    expect(r.code, r.out).toBe(1);
+    expect(polls(r.calls)).toBe(3);
+    expect(r.out).toContain("no running BlackVault container");
+  });
+
+  it.each(BOTH_SCRIPTS)("%s: docker inspect fails every time: not counted as a sighting, the full wait, the warning, exit 0", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_INSPECT_FAIL: "1" });
+    expect(r.code, r.out).toBe(0);
+    expect(polls(r.calls)).toBe(60);
+    expect(r.out).toContain("did not become healthy within two minutes");
+    expect(r.out).not.toContain("no running BlackVault container");
+  });
+
+  it.each(BOTH_SCRIPTS)("%s: unhealthy is not reported as running, the output says unhealthy, and the exit status is 1", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_HEALTH: "running unhealthy" });
     // A cron job or a calling script must see the failure; the summary and
     // the log hint are still printed first.
     expect(r.code, r.out).toBe(1);
@@ -310,15 +422,8 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).not.toContain("Update complete.");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: still starting when the wait runs out: says it did not become healthy, and still exits 0 (a slow first start is not a failure)", (script, answers) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_PS_STATUS: "Up 2 minutes (health: starting)" });
+  it.each(BOTH_SCRIPTS)("%s: still starting when the wait runs out: says it did not become healthy, and still exits 0 (a slow first start is not a failure)", (script, answers) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_HEALTH: "running starting" });
     expect(r.code, r.out).toBe(0);
     expect(polls(r.calls)).toBe(60);
     expect(r.out).toContain("did not become healthy");
@@ -333,18 +438,15 @@ describe("health wait: only the status word healthy is success", () => {
   // leave the container restarting over and over: neither unhealthy nor
   // starting. That is a failed start, seen after a few polls, not a slow one.
   it.each([
-    ["install.sh", "Restarting (1) 2 seconds ago", INSTALL_ANSWERS, "keeps restarting"],
-    ["update.sh", "Restarting (1) 2 seconds ago", "\n", "keeps restarting"],
-    ["install.sh", "Exited (1) 5 seconds ago", INSTALL_ANSWERS, "has exited"],
-    ["update.sh", "Exited (1) 5 seconds ago", "\n", "has exited"],
+    ["install.sh", "restarting none", INSTALL_ANSWERS, "keeps restarting"],
+    ["update.sh", "restarting none", "\n", "keeps restarting"],
+    ["install.sh", "exited none", INSTALL_ANSWERS, "has exited"],
+    ["update.sh", "exited none", "\n", "has exited"],
+    ["update.sh", "dead none", "\n", "has exited"],
     ["install.sh", "", INSTALL_ANSWERS, "no running BlackVault container"],
     ["update.sh", "", "\n", "no running BlackVault container"],
-  ])("%s: status %j is a failed start: the wait ends after three sightings, the output says so and names the log command, exit 1", (script, status, answers, words) => {
-    const dir = path.join(tmp, "app");
-    copyTree(dir);
-    if (script === "update.sh") sqliteInstall(dir);
-    stubSleep();
-    const r = run(dir, script, answers, { BV_STUB_PS_STATUS: status });
+  ])("%s: state %j is a failed start: the wait ends after three sightings, the output says so and names the log command, exit 1", (script, status, answers, words) => {
+    const r = runAfterSetup(script, answers, { BV_STUB_HEALTH: status });
     expect(r.code, r.out).toBe(1);
     expect(polls(r.calls)).toBe(3);
     expect(r.out).toContain(words);
@@ -357,12 +459,9 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).not.toContain("did not become healthy");
   });
 
-  // Docker Compose 2.20, the documented minimum, rejects `ps --format '{{.Status}}'`.
+  // Docker may not answer at all.
   // A query that FAILS says nothing about the container: it is not "missing".
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: the status query fails every time: the full wait, the old warning, exit 0, and the setup token is still shown", (script, answers) => {
+  it.each(BOTH_SCRIPTS)("%s: the status query fails every time: the full wait, the old warning, exit 0, and the setup token is still shown", (script, answers) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
@@ -377,10 +476,7 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).toContain("and enter the setup token: ABCD-EFGH-JKMN-PQRS");
   });
 
-  it.each([
-    ["install.sh", INSTALL_ANSWERS],
-    ["update.sh", "\n"],
-  ])("%s: the status query fails five times, then reports healthy: success, exit 0 (failed queries are not counted as sightings)", (script, answers) => {
+  it.each(BOTH_SCRIPTS)("%s: the status query fails five times, then reports healthy: success, exit 0 (failed queries are not counted as sightings)", (script, answers) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     if (script === "update.sh") sqliteInstall(dir);
@@ -395,12 +491,12 @@ describe("health wait: only the status word healthy is success", () => {
     expect(r.out).toMatch(script === "install.sh" ? /BlackVault is running\./ : /Status:\s+running/);
   });
 
-  it("a status with no health word at all (an image without a health check) is still the old outcome: the full wait, a warning, exit 0", () => {
+  it("a running container with no health check (an image without one) is still the old outcome: the full wait, a warning, exit 0", () => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
     sqliteInstall(dir);
     stubSleep();
-    const r = run(dir, "update.sh", "\n", { BV_STUB_PS_STATUS: "Up 2 minutes" });
+    const r = run(dir, "update.sh", "\n", { BV_STUB_HEALTH: "running none" });
     expect(r.code, r.out).toBe(0);
     expect(polls(r.calls)).toBe(60);
     expect(r.out).toContain("did not become healthy");
@@ -560,20 +656,102 @@ describe("update.sh (no git checkout)", () => {
     expect(fs.readFileSync(path.join(dir, ".env"), "utf8")).toBe(env);
   });
 
-  it("the database is in a legacy folder and DATA_DIR is written with export: the new DATA_DIR is what .env now says", () => {
+  /**
+   * DATA_DIR names <dir>/elsewhere, and a database sits in <dir>/data, a
+   * legacy location update.sh knows. `exportLine` writes DATA_DIR with
+   * export, a form the sed in update.sh does not rewrite.
+   */
+  function legacyInstall(dir: string, { makeFolder, exportLine = false }: { makeFolder: boolean; exportLine?: boolean }) {
+    copyTree(dir);
+    sqliteInstall(dir);
+    if (makeFolder) fs.mkdirSync(path.join(dir, "elsewhere"));
+    const env = `${exportLine ? "export " : ""}DATA_DIR=${dir}/elsewhere\nBLACKVAULT_DB_PROVIDER=sqlite\nBLACKVAULT_PUBLIC_URL=https://vault.example.com\nBLACKVAULT_TRUSTED_PROXIES=\nBLACKVAULT_DIRECT_ACCESS_INITIAL=on\n`;
+    fs.writeFileSync(path.join(dir, ".env"), env);
+    return env;
+  }
+  const dataDirOf = (dir: string) =>
+    spawnSync("bash", ["-c", ". scripts/compose-provider.sh; env_value DATA_DIR"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+
+  it.each([["sqlite"], ["postgres"]])("update.sh (%s): the DATA_DIR folder does not exist (a disk or share not mounted): stops before the pull, exit 1, .env untouched", (provider) => {
     const dir = path.join(tmp, "app");
     copyTree(dir);
-    sqliteInstall(dir); // the database is in <dir>/data, a location update.sh knows
-    fs.writeFileSync(
-      path.join(dir, ".env"),
-      `export DATA_DIR=${dir}/moved-away\nBLACKVAULT_DB_PROVIDER=sqlite\nBLACKVAULT_PUBLIC_URL=https://vault.example.com\nBLACKVAULT_TRUSTED_PROXIES=\nBLACKVAULT_DIRECT_ACCESS_INITIAL=on\n`,
-    );
-    const r = run(dir, "update.sh", "\n");
+    if (provider === "sqlite") sqliteInstall(dir);
+    else postgresInstall(dir);
+    const envPath = path.join(dir, ".env");
+    const env = fs.readFileSync(envPath, "utf8").replace(`DATA_DIR=${dir}/data`, `DATA_DIR=${dir}/nas/blackvault`);
+    fs.writeFileSync(envPath, env);
+    // A legacy database is there too: it must not be offered or used.
+    fs.mkdirSync(path.join(dir, "data/db"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "data/db/vault.db"), "a stale legacy database");
+    for (const r of [run(dir, "update.sh", "y\n"), runTty(dir, "update.sh", "y\n")]) {
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toContain("ERROR: the data folder that DATA_DIR in .env names does not exist:");
+      expect(r.out).toContain(`${dir}/nas/blackvault`);
+      expect(r.out).toContain("is that mounted?");
+      expect(r.out).toContain("Nothing was rebuilt or restarted.");
+      expect(r.out).not.toContain("Repointing DATA_DIR");
+      expect(r.out).not.toContain("Point DATA_DIR in .env at");
+      expect(r.out).not.toContain("Public URL is:");
+      expect(fs.readFileSync(envPath, "utf8")).toBe(env);
+      expect(fs.existsSync(path.join(dir, ".env.bak"))).toBe(false);
+      expect(fs.existsSync(path.join(dir, KEY_FILE))).toBe(false);
+      expect(callLines(r.calls).filter((l) => !l.startsWith("compose version"))).toEqual([]);
+      expect(backups(dir)).toEqual([]);
+    }
+  });
+
+  it("update.sh at a terminal: the DATA_DIR folder exists without a database, a legacy one exists, the answer is y: DATA_DIR is repointed (an export line too)", () => {
+    const dir = path.join(tmp, "app");
+    legacyInstall(dir, { makeFolder: true, exportLine: true });
+    const r = runTty(dir, "update.sh", "y\n\n");
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain("Auto-updating DATA_DIR in .env");
-    const sourced = spawnSync("bash", ["-c", ". scripts/compose-provider.sh; env_value DATA_DIR"], { cwd: dir, encoding: "utf8" });
-    expect(sourced.stdout.trim()).toBe(`${fs.realpathSync(dir)}/data`); // update.sh builds it from $(pwd)
+    expect(r.out).toContain(`Point DATA_DIR in .env at ${fs.realpathSync(dir)}/data? [y/N]`);
+    expect(r.out).toContain("Repointing DATA_DIR in .env");
+    expect(dataDirOf(dir)).toBe(`${fs.realpathSync(dir)}/data`); // update.sh builds it from $(pwd)
     expect(fs.existsSync(path.join(dir, ".env.bak"))).toBe(true);
+    expect(r.out).toMatch(/Data:\s+.*\/data\n/);
+  });
+
+  it.each([
+    ["n", "n\n\n"],
+    ["Enter (the default is no)", "\n\n"],
+  ])("update.sh at a terminal: the answer is %s: .env is left byte for byte, with a warning that names the legacy folder", (_name, input) => {
+    const dir = path.join(tmp, "app");
+    const env = legacyInstall(dir, { makeFolder: true });
+    const r = runTty(dir, "update.sh", input);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("Point DATA_DIR in .env at");
+    expect(r.out).not.toContain("Repointing DATA_DIR");
+    expect(r.out).toContain(`WARNING: DATA_DIR in .env is left unchanged (${dir}/elsewhere).`);
+    expect(r.out).toContain(`DATA_DIR=${fs.realpathSync(dir)}/data\n`);
+    expect(fs.readFileSync(path.join(dir, ".env"), "utf8")).toBe(env);
+    expect(fs.existsSync(path.join(dir, ".env.bak"))).toBe(false);
+  });
+
+  it("update.sh at a terminal, started over after the pull (BLACKVAULT_UPDATE_REEXEC): the first run asked already, so nothing is asked again and .env is left byte for byte", () => {
+    const dir = path.join(tmp, "app");
+    const env = legacyInstall(dir, { makeFolder: true });
+    const r = runTty(dir, "update.sh", "y\n\n", { BLACKVAULT_UPDATE_REEXEC: "1" });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain("Point DATA_DIR in .env at");
+    expect(r.out).toContain("WARNING: DATA_DIR in .env is left unchanged");
+    expect(fs.readFileSync(path.join(dir, ".env"), "utf8")).toBe(env);
+  });
+
+  it("update.sh with no terminal (cron, a pipe): nothing is asked, .env is left byte for byte, and the warning says where the legacy database is and how to repoint by hand", () => {
+    const dir = path.join(tmp, "app");
+    const env = legacyInstall(dir, { makeFolder: true });
+    // A "y" on a pipe is not an answer: nobody was asked.
+    const r = run(dir, "update.sh", "y\n\n");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain("Point DATA_DIR in .env at");
+    expect(r.out).not.toContain("Repointing DATA_DIR");
+    expect(r.out).toContain(`A database was found in another folder: ${fs.realpathSync(dir)}/data/db/vault.db`);
+    expect(r.out).toContain(`WARNING: DATA_DIR in .env is left unchanged (${dir}/elsewhere).`);
+    expect(r.out).toContain("set this line in\n   .env by hand and run ./update.sh again:");
+    expect(r.out).toContain(`     DATA_DIR=${fs.realpathSync(dir)}/data\n`);
+    expect(fs.readFileSync(path.join(dir, ".env"), "utf8")).toBe(env);
+    expect(fs.existsSync(path.join(dir, ".env.bak"))).toBe(false);
   });
 
   // Docker Compose substitutes $VAR and unescapes \x inside double quotes;
@@ -601,7 +779,7 @@ describe("update.sh (no git checkout)", () => {
     expect(r.out).toContain("ERROR: DATA_DIR in .env could not be read");
     expect(r.out).toContain("Nothing was rebuilt or restarted.");
     expect(r.out).not.toContain("Nothing was pulled");
-    expect(r.out).not.toContain("Auto-updating DATA_DIR");
+    expect(r.out).not.toContain("Repointing DATA_DIR");
     expect(r.out).not.toContain("Database verified at");
     expect(fs.readFileSync(path.join(dir, ".env"), "utf8")).toBe(env);
     expect(fs.existsSync(path.join(dir, ".env.bak"))).toBe(false);
@@ -627,7 +805,7 @@ describe("update.sh (no git checkout)", () => {
     const r = run(dir, "update.sh", "\n");
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain(`Database verified at: ${real}/db/vault.db`);
-    expect(r.out).not.toContain("Auto-updating DATA_DIR");
+    expect(r.out).not.toContain("Repointing DATA_DIR");
     expect(fs.readFileSync(path.join(dir, ".env"), "utf8")).toBe(env);
   });
 

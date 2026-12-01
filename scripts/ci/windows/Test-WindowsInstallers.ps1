@@ -918,13 +918,15 @@ Assert ($r.Output -notmatch "WXYZ-2345-6789-ABCD") "no token shown without the c
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------- health-wait scenarios
-# The health wait reads the Status column of `docker compose ps`. Only the
-# word healthy in parentheses is success: "(unhealthy)" holds the letters
-# "healthy" too. BV_STUB_HEALTH picks what the stub reports. `timeout /t`
-# fails at once under a redirected stdin, so the 60 polls take seconds.
+# The health wait asks `docker compose ps -a -q blackvault` for the app
+# container's id and reads its state and health with `docker inspect`. Only
+# the health word healthy is success. BV_STUB_HEALTH picks what the stub
+# reports; like Docker Compose 2.20 the stub refuses `ps --format`. `timeout
+# /t` fails at once under a redirected stdin, so the 60 polls take seconds.
 function Get-HealthPolls([pscustomobject]$Result) {
-  return ([regex]::Matches($Result.StubLog, "(?m)^compose ps --format")).Count
+  return ([regex]::Matches($Result.StubLog, "(?m)^compose ps -a -q blackvault")).Count
 }
+$HealthInspect = "inspect --format {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels ``com.docker.compose.oneoff``}}"
 
 # ---------------------------------------------------------------- scenario H1
 Write-Scenario "install.bat - the container is unhealthy: not reported as running, says unhealthy, exit code 1"
@@ -957,6 +959,8 @@ $d = New-Sandbox "h3"
 $r = Invoke-Bat -Dir $d -Script "install.bat" -Answers @("", "", "https://vault.example.com", "", "", "2")
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
 Assert ((Get-HealthPolls $r) -eq 1) "one poll was enough (got $(Get-HealthPolls $r))"
+Assert ($r.StubLog -notmatch "(?m)^compose ps --format") "never asked ps for a --format template (Compose 2.20 refuses one)"
+Assert (@($r.StubLog -split "`r?`n" | Where-Object { $_ -eq "$HealthInspect bvapp0000001" }).Count -eq 1) "inspected the container by the id ps gave, with the template of scripts/compose-provider.sh"
 Assert ($r.Output -match "BlackVault is running\.") "says it is running"
 Assert ($r.Output -match "BlackVault is ready") "says it is ready"
 Assert ($r.Output -notmatch "NOT healthy") "no not-healthy heading"
@@ -1029,8 +1033,7 @@ foreach ($state in @("restarting", "exited", "missing")) {
 }
 
 # ---------------------------------------------------------------- scenario H8
-# Docker Compose 2.20, the oldest version supported, rejects the --format
-# template of the status query. A query that FAILS says nothing about the
+# Docker may not answer. A query that FAILS says nothing about the
 # container: it is not "missing", it is not counted, and the wait goes on.
 Write-Scenario "install.bat / update.bat - the status query itself fails every time: the full wait, the 'did not become healthy' warning, exit code 0, and the setup token is still shown"
 $d = New-Sandbox "h8"
@@ -1064,6 +1067,37 @@ $r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("") -EnvVars @{ "BV_S
 Assert ($r.ExitCode -eq 0) "update.bat: exits 0 (got $($r.ExitCode))"
 Assert ((Get-HealthPolls $r) -eq 6) "update.bat: five failed queries, then the one that answered (got $(Get-HealthPolls $r))"
 Assert ($r.Output -match "Status:\s+running") "update.bat: the status line says running"
+Show-EvidenceIfFailed $r
+
+# ---------------------------------------------------------------- scenario H9
+# `ps -a` also lists `docker compose run` containers. Only the one whose
+# one-off label is False is the app; a running one-off says nothing about it.
+Write-Scenario "install.bat / update.bat - a 'docker compose run' container listed before the app is ignored: the app's own unhealthy state decides, exit code 1"
+$d = New-Sandbox "h9"
+$r = Invoke-Bat -Dir $d -Script "install.bat" -Answers @("", "", "https://vault.example.com", "", "", "2") -EnvVars @{ "BV_STUB_ONEOFF" = "1"; "BV_STUB_HEALTH" = "unhealthy" }
+Assert ($r.ExitCode -eq 1) "install.bat: exits 1 (got $($r.ExitCode))"
+Assert (@($r.StubLog -split "`r?`n" | Where-Object { $_ -eq "$HealthInspect bvrun0000001 bvapp0000001" }).Count -gt 0) "install.bat: inspected both ids ps listed"
+Assert ($r.Output -match "WARNING: the BlackVault container is unhealthy") "install.bat: the app's state, not the one-off's"
+Show-EvidenceIfFailed $r
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("") -EnvVars @{ "BV_STUB_ONEOFF" = "1"; "BV_STUB_HEALTH" = "missing" }
+Assert ($r.ExitCode -eq 1) "update.bat, only a one-off: exits 1 (got $($r.ExitCode))"
+Assert ((Get-HealthPolls $r) -eq 3) "update.bat, only a one-off: three polls (got $(Get-HealthPolls $r))"
+Assert ($r.Output -match "no running BlackVault container was found") "update.bat, only a one-off: no app container"
+Show-EvidenceIfFailed $r
+
+# ---------------------------------------------------------------- scenario H10
+Write-Scenario "install.bat / update.bat - docker inspect fails every time: not a sighting, the full wait, the 'did not become healthy' warning, exit code 0"
+$d = New-Sandbox "h10"
+$r = Invoke-Bat -Dir $d -Script "install.bat" -Answers @("", "", "https://vault.example.com", "", "", "2") -EnvVars @{ "BV_STUB_INSPECT_FAIL" = "1" }
+Assert ($r.ExitCode -eq 0) "install.bat: exits 0 (got $($r.ExitCode))"
+Assert ((Get-HealthPolls $r) -eq 60) "install.bat: polled the full 60 times (got $(Get-HealthPolls $r))"
+Assert ($r.Output -match "WARNING: BlackVault did not become healthy within two minutes") "install.bat: the warning"
+Assert ($r.Output -notmatch "no running BlackVault container") "install.bat: a failed inspect is not taken for a missing container"
+Show-EvidenceIfFailed $r
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("") -EnvVars @{ "BV_STUB_INSPECT_FAIL" = "1" }
+Assert ($r.ExitCode -eq 0) "update.bat: exits 0 (got $($r.ExitCode))"
+Assert ((Get-HealthPolls $r) -eq 60) "update.bat: polled the full 60 times (got $(Get-HealthPolls $r))"
+Assert ($r.Output -match "Status:\s+did not become healthy within two minutes") "update.bat: the status line"
 Show-EvidenceIfFailed $r
 
 # ------------------------------------------------ spent setup-token scenarios
@@ -1418,7 +1452,7 @@ foreach ($line in @("DATA_DIR=<VAULT> # where the data lives", "DATA_DIR='<VAULT
   $r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("")
   Assert ($r.ExitCode -eq 0) "[$line] exits 0 (got $($r.ExitCode))"
   Assert ($r.Output.Contains("Database verified at: $work\vault\db\vault.db")) "[$line] verified the database in the folder the line names"
-  Assert ($r.Output -notmatch "Auto-updating DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
+  Assert ($r.Output -notmatch "Repointing DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
   Assert ($r.Output -notmatch "No database found at expected location") "[$line] no missing-database warning"
   Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) "[$line] .env left byte-for-byte unchanged"
   $snap = @(Get-ChildItem (Join-Path $work "backups") -Filter "blackvault-*.db" -ErrorAction SilentlyContinue)
@@ -1441,7 +1475,7 @@ foreach ($line in @("DATA_DIR=`"C:\Users\rob\new data`"", "export DATA_DIR=`$USE
   Assert ($r.Output -match "ERROR: \.env holds a DATA_DIR line this script does not read") "[$line] says why it stopped"
   Assert ($r.Output -match "Nothing was rebuilt or restarted" -and $r.Output -notmatch "Nothing was pulled") "[$line] says nothing was rebuilt or restarted (and makes no claim about the pull)"
   Assert ($r.Output -notmatch "Pulling latest updates") "[$line] did NOT pull"
-  Assert ($r.Output -notmatch "Auto-updating DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
+  Assert ($r.Output -notmatch "Repointing DATA_DIR") "[$line] did not relocate DATA_DIR to the legacy folder"
   Assert ($r.Output -notmatch "Database verified at") "[$line] verified nothing"
   Assert ($r.Output -notmatch "Public URL is:") "[$line] asked nothing"
   Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) "[$line] .env left byte-for-byte unchanged"
@@ -1572,14 +1606,44 @@ Assert ($r.StubLog -match "compose up -d") "without the markers: restarted"
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UR3
-Write-Scenario "update.bat - a database that really is in the legacy folder: an 'export DATA_DIR' line is rewritten, not left beside a new one"
-$work = New-UpdateInstall "update-datadir-relocate" "export DATA_DIR = <VAULT>-moved-away"
-$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("")
+# The folder DATA_DIR names exists but holds no database, and .\data has one.
+# update.bat repoints DATA_DIR only when someone at a console answers yes.
+# Invoke-Bat redirects the input, so here nobody is asked: .env is left as it
+# is and a warning names the legacy folder. (The "yes" path, which rewrites
+# an 'export DATA_DIR' line, needs a real console: it is not run here.)
+Write-Scenario "update.bat - the DATA_DIR folder has no database and the legacy folder has one, input redirected: nothing is asked, .env is left byte for byte, the warning says how to repoint by hand"
+$work = New-UpdateInstall "update-datadir-relocate" "export DATA_DIR = <VAULT>-empty"
+New-Item -ItemType Directory -Force -Path (Join-Path $work "vault-empty") | Out-Null
+$before = Get-FileBase64 (Join-Path $work ".env")
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("y", "")
 Assert ($r.ExitCode -eq 0) "exits 0 (got $($r.ExitCode))"
-Assert ($r.Output -match "Auto-updating DATA_DIR in \.env") "relocated: the folder the line names has no database, the legacy one has"
-Assert ((Get-EnvValue $work "DATA_DIR") -eq "$work\data") "DATA_DIR is now the legacy folder, as a plain line"
-Assert (@(Get-Content (Join-Path $work ".env") | Where-Object { $_ -match "DATA_DIR" }).Count -eq 1) "exactly one DATA_DIR line is left"
-Assert (Test-Path (Join-Path $work ".env.bak")) "the previous .env is kept as .env.bak"
+Assert ($r.Output.Contains("A database was found in another folder: $work\data\db\vault.db")) "names the legacy database"
+Assert ($r.Output -notmatch "Point DATA_DIR in \.env at") "asked nothing: the input is redirected"
+Assert ($r.Output -notmatch "Repointing DATA_DIR") "did not repoint DATA_DIR"
+Assert ($r.Output.Contains("WARNING: DATA_DIR in .env is left unchanged ($work\vault-empty).")) "says DATA_DIR is left unchanged"
+Assert ($r.Output.Contains("DATA_DIR=$work\data")) "gives the line to set by hand"
+Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) ".env left byte-for-byte unchanged"
+Assert (-not (Test-Path (Join-Path $work ".env.bak"))) "no .env.bak: .env was never rewritten"
+Assert ($r.StubLog -match "compose up -d") "the update went on and restarted"
+Show-EvidenceIfFailed $r
+
+# ---------------------------------------------------------------- scenario UR3b
+Write-Scenario "update.bat - the folder DATA_DIR names does not exist (a disk or share not mounted): stops BEFORE the pull with exit 1; nothing pulled, built, relocated or snapshotted, .env untouched"
+$work = New-UpdateInstall "update-datadir-missing" "DATA_DIR=<VAULT>-not-mounted"
+$before = Get-FileBase64 (Join-Path $work ".env")
+$r = Invoke-Bat -Dir $work -Script "update.bat" -Answers @("y", "")
+Assert ($r.ExitCode -eq 1) "exits 1 (got $($r.ExitCode))"
+Assert ($r.Output -match "ERROR: the data folder that DATA_DIR in \.env names does not exist:") "says why it stopped"
+Assert ($r.Output.Contains("$work\vault-not-mounted")) "names the folder it expected"
+Assert ($r.Output -match "is that mounted\?") "asks whether the disk or share is mounted"
+Assert ($r.Output -match "Nothing was rebuilt or restarted") "says nothing was rebuilt or restarted"
+Assert ($r.Output -notmatch "Pulling latest updates") "did NOT pull"
+Assert ($r.Output -notmatch "Point DATA_DIR in \.env at|Repointing DATA_DIR") "offered and used no legacy folder"
+Assert ($r.Output -notmatch "Public URL is:") "asked nothing"
+Assert ((Get-FileBase64 (Join-Path $work ".env")) -eq $before) ".env left byte-for-byte unchanged"
+Assert (-not (Test-Path (Join-Path $work ".env.bak"))) "no .env.bak"
+Assert ($r.StubLog -notmatch "compose (build|up|stop)") "did NOT build, start or stop anything"
+Assert (-not (Test-Path (Join-Path $work "backups"))) "took no snapshot"
 Show-EvidenceIfFailed $r
 
 # ---------------------------------------------------------------- scenario UR4

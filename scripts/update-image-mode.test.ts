@@ -129,7 +129,9 @@ if [ -n "\${BV_STUB_FAIL_ON:-}" ]; then
 fi
 case "$*" in
   "compose version --short") echo 2.30.1 ;;
-  "compose ps"*) echo "\${BV_STUB_PS_STATUS-Up 3 seconds (healthy)}" ;;
+  "compose ps -a -q blackvault") echo bvapp0000001 ;;
+  # BV_STUB_HEALTH: the app container's "<state> <health>", as docker inspect reads it.
+  "inspect --format "*) echo "\${BV_STUB_HEALTH-running healthy} False" ;;
   # As Compose resolves the image: the environment's BLACKVAULT_IMAGE, else
   # the compose file's default (.env holds none in these installs).
   "compose config --images"*) echo "\${BLACKVAULT_IMAGE:-blackvault:local}" ;;
@@ -375,7 +377,7 @@ describe("update.sh in image mode", () => {
     const work = cloneWithLines();
     install(work, ["BLACKVAULT_SOURCE=image", `BLACKVAULT_IMAGE=${OLD_REF}`]);
     const url = await registry(200);
-    const r = await run(work, "", { BV_REGISTRY_URL: url, BV_STUB_PS_STATUS: "Exited (1) 5 seconds ago" });
+    const r = await run(work, "", { BV_REGISTRY_URL: url, BV_STUB_HEALTH: "exited none" });
     expect(r.code, r.out).toBe(1);
     expect(callLines(r.calls)).toContain("compose up -d --no-build");
     expect(r.out).toContain("has exited");

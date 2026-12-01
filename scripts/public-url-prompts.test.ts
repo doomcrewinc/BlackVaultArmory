@@ -188,7 +188,7 @@ describe("install.sh end-to-end", () => {
     // named by $BV_STUB_LOGS_FILE, if any. Every call is recorded.
     fs.writeFileSync(
       path.join(bin, "docker"),
-      `#!/bin/sh\necho "$*" >> "${bin}/docker.log"\nif [ "$1" = compose ]; then\n  if [ "$2" = version ]; then echo "2.29.7"; exit 0; fi\n  if [ "$2" = ps ]; then echo "Up (healthy)"; exit 0; fi\n  if [ "$2" = logs ] && [ -n "$BV_STUB_LOGS_FILE" ]; then cat "$BV_STUB_LOGS_FILE"; fi\n  exit 0\nfi\nexit 99\n`,
+      `#!/bin/sh\necho "$*" >> "${bin}/docker.log"\nif [ "$1" = compose ]; then\n  if [ "$2" = version ]; then echo "2.29.7"; exit 0; fi\n  if [ "$2" = ps ]; then echo bvapp0000001; exit 0; fi\n  if [ "$2" = logs ] && [ -n "$BV_STUB_LOGS_FILE" ]; then cat "$BV_STUB_LOGS_FILE"; fi\n  exit 0\nfi\nif [ "$1" = inspect ]; then echo "running healthy False"; exit 0; fi\nexit 99\n`,
       { mode: 0o755 },
     );
   });
@@ -294,7 +294,7 @@ describe("update.sh end-to-end", () => {
     // rebuild and restart ran. `ps` prints "healthy" so the wait loop ends.
     fs.writeFileSync(
       path.join(bin, "docker"),
-      `#!/bin/sh\necho "$*" >> "${log}"\nif [ "$1" = compose ]; then\n  if [ "$2" = version ]; then echo "2.29.7"; exit 0; fi\n  if [ "$2" = ps ]; then echo "Up (healthy)"; exit 0; fi\n  if [ "$2" = logs ] && [ -n "$BV_STUB_LOGS_FILE" ]; then cat "$BV_STUB_LOGS_FILE"; fi\n  exit 0\nfi\nexit 99\n`,
+      `#!/bin/sh\necho "$*" >> "${log}"\nif [ "$1" = compose ]; then\n  if [ "$2" = version ]; then echo "2.29.7"; exit 0; fi\n  if [ "$2" = ps ]; then echo bvapp0000001; exit 0; fi\n  if [ "$2" = logs ] && [ -n "$BV_STUB_LOGS_FILE" ]; then cat "$BV_STUB_LOGS_FILE"; fi\n  exit 0\nfi\nif [ "$1" = inspect ]; then echo "running healthy False"; exit 0; fi\nexit 99\n`,
       { mode: 0o755 },
     );
   });

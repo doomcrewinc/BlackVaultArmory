@@ -207,6 +207,21 @@ fi
 if [ "$DB_PROVIDER" != "sqlite" ]; then
   check_postgres_env || true
 fi
+# A DATA_DIR folder that does not exist is most often a disk or a network
+# share that is not mounted. Starting the app would create a new, empty
+# database in its place, and pointing .env at another folder would last
+# beyond the next mount: stop here, before the pull, with .env as it is.
+if [[ -n "$ACTIVE_DATA_DIR" && ! -d "$ACTIVE_DATA_DIR" ]]; then
+  {
+    echo "ERROR: the data folder that DATA_DIR in .env names does not exist:"
+    echo "         $ACTIVE_DATA_DIR"
+    echo "       If it is on a disk or a network share, is that mounted? Mount it and"
+    echo "       run ./update.sh again. If the data has moved, set DATA_DIR in .env to"
+    echo "       the folder that holds it. .env was not changed."
+    echo "       Nothing was rebuilt or restarted."
+  } >&2
+  exit 1
+fi
 if [ -n "$ACTIVE_DATA_DIR" ] && [ "$DB_PROVIDER" != "sqlite" ]; then
   # PostgreSQL keeps its cluster in $DATA_DIR/postgres. DATA_DIR is never
   # relocated here: moving it would bring up a new, empty database.
@@ -232,17 +247,34 @@ elif [ -n "$ACTIVE_DATA_DIR" ]; then
     fi
     if [ -n "$LEGACY_DB" ]; then
       LEGACY_DATA_DIR=$(dirname "$(dirname "$LEGACY_DB")")
-      echo "   Data found at: $LEGACY_DB"
-      echo "   Auto-updating DATA_DIR in .env:"
-      echo "     $ACTIVE_DATA_DIR  →  $LEGACY_DATA_DIR"
-      sed -i.bak "s|^DATA_DIR=.*|DATA_DIR=$LEGACY_DATA_DIR|" .env
-      # A DATA_DIR line in another form (export, spaces around =) is not
-      # rewritten by the sed above: add a plain line after it, which wins.
-      if [[ "$(env_value DATA_DIR)" != "$LEGACY_DATA_DIR" ]]; then
-        set_env_value .env DATA_DIR "$LEGACY_DATA_DIR"
+      echo "   A database was found in another folder: $LEGACY_DB"
+      # .env is repointed only when someone at a terminal says yes (default
+      # no). With no terminal (cron, a pipe) nobody is asked. The run started
+      # over after the pull (BLACKVAULT_UPDATE_REEXEC) does not ask again:
+      # the first run already asked, or could not.
+      REPOINT="n"
+      if [[ -t 0 && -z "${BLACKVAULT_UPDATE_REEXEC:-}" ]]; then
+        echo "   If DATA_DIR names a disk or a share that is not fully mounted, answer n."
+        REPOINT=$(prompt_yes_no "   Point DATA_DIR in .env at $LEGACY_DATA_DIR?" n)
       fi
-      ACTIVE_DATA_DIR="$LEGACY_DATA_DIR"
-      echo "   .env updated. Continuing update..."
+      if [[ "$REPOINT" = "y" ]]; then
+        echo "   Repointing DATA_DIR in .env:"
+        echo "     $ACTIVE_DATA_DIR  →  $LEGACY_DATA_DIR"
+        sed -i.bak "s|^DATA_DIR=.*|DATA_DIR=$LEGACY_DATA_DIR|" .env
+        # A DATA_DIR line in another form (export, spaces around =) is not
+        # rewritten by the sed above: add a plain line after it, which wins.
+        if [[ "$(env_value DATA_DIR)" != "$LEGACY_DATA_DIR" ]]; then
+          set_env_value .env DATA_DIR "$LEGACY_DATA_DIR"
+        fi
+        ACTIVE_DATA_DIR="$LEGACY_DATA_DIR"
+        echo "   .env updated. Continuing update..."
+      else
+        echo "⚠  WARNING: DATA_DIR in .env is left unchanged ($ACTIVE_DATA_DIR)."
+        echo "   If the database in $LEGACY_DATA_DIR is your data, set this line in"
+        echo "   .env by hand and run ./update.sh again:"
+        echo "     DATA_DIR=$LEGACY_DATA_DIR"
+        echo "   Continuing update..."
+      fi
       echo ""
     else
       echo "   No existing database found in any known location."
