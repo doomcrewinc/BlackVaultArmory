@@ -250,7 +250,8 @@ export async function runFullRestore(opts: FullRestoreOptions): Promise<FullRest
   }
   // No backup may run while the install is being replaced, and no restore
   // while a backup is being made (FullBackupAlreadyRunningError: nothing was changed).
-  const lock = await acquireFullBackupLock(path.resolve(opts.dir ?? path.dirname(file)));
+  // The lock says it is a restore, so a backup refused meanwhile can say so.
+  const lock = await acquireFullBackupLock(path.resolve(opts.dir ?? path.dirname(file)), { purpose: "restore" });
 
   try {
     const result = await restoreLocked({ opts, stamp, file, fileName, root, staging, preRestoreName, preRestore, marker });

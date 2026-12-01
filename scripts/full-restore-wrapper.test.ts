@@ -71,14 +71,17 @@ case "$*" in
   "compose config --images blackvault") echo "blackvault-blackvault" ;;
   # BV_STUB_APP_RUNNING=1: the app container is up.
   "${PS}") [ "\${BV_STUB_APP_RUNNING:-}" = 1 ] && echo "0123456789ab"; exit 0 ;;
-  # The lock question, asked in the running app container. BV_STUB_LOCK: free (default), held, old-image (the CLI
+  # The lock question, asked in the running app container. BV_STUB_LOCK: free (default), held (by a backup),
+  # held-restore, held-unknown (a lock that names no purpose: an older image wrote it), old-image (the CLI
   # does not know the option yet), killed (the exec itself died), exit-2-other (exit 2 from something that is not
   # the lock answer).
   "${LOCK_STATUS}")
     cat > "${rec}/stdin-lock-status"
     case "\${BV_STUB_LOCK:-free}" in
       free) echo "BLACKVAULT_FULL_BACKUP_LOCK state=free"; exit 0 ;;
-      held) echo "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z"; exit 2 ;;
+      held) echo "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z purpose=backup"; exit 2 ;;
+      held-restore) echo "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=fedcba987654 started=2026-10-03T03:15:00.000Z purpose=restore"; exit 2 ;;
+      held-unknown) echo "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z"; exit 2 ;;
       old-image) echo "full-backup: unknown argument. Usage: full-backup [--dir <folder>] [--keep <n>] | [--dir <folder>] --verify <file>; the passphrase is read from standard input." >&2; exit 1 ;;
       killed) exit 137 ;;
       exit-2-other) echo "OCI runtime exec failed: the container is restarting" >&2; exit 2 ;;
@@ -1309,11 +1312,30 @@ describe.skipIf(isWindows)("restore.sh", () => {
       expect(r.stdout).toBe("");
       expect(steps()).toEqual([VERIFY, PS, LOCK_STATUS]);
       expect(lines(r.stderr).slice(-2)).toEqual([
-        "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z",
+        "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z purpose=backup",
         "ERROR: a full backup is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when the backup has finished.",
       ]);
       expect(install()).toEqual(before);
       expect(fs.existsSync(path.join(app, "backups"))).toBe(false);
+    });
+
+    it.each([
+      [
+        "held-restore",
+        "ERROR: a full restore is running, or one was stopped less than 5 minutes ago (the line above names it), so this restore did not start. Nothing was changed; BlackVault was not stopped. Run it again when that restore has finished, or 5 minutes after it was stopped.",
+      ],
+      [
+        "held-unknown",
+        "ERROR: a full backup or restore is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when it has finished.",
+      ],
+    ])("the lock says who holds it (%s): the refusal names a restore as a restore, and an unnamed holder as either; nothing is stopped or changed", (mode, message) => {
+      const before = install();
+      const r = run([NAME, "--yes", "--passphrase-file", passFile()], { env: { ...RUNNING, BV_STUB_LOCK: mode } });
+      expect(r.code).toBe(1);
+      expect(steps()).toEqual([VERIFY, PS, LOCK_STATUS]);
+      expect(lines(r.stderr).slice(-1)).toEqual([message]);
+      expect(r.stderr).not.toContain("a full backup is running");
+      expect(install()).toEqual(before);
     });
 
     it("the lock is free: the restore goes on — check, ask, stop, in that order; the question gets nothing on stdin and adds nothing to stdout", () => {
@@ -1659,7 +1681,7 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
 
   it("a running full backup is not killed: the running app is asked for the lock after the confirmation and before the stop, as restore.sh does", () => {
     const at = code.indexOf('set "BV_RUNNING="');
-    expect(code.slice(at, at + 18)).toEqual([
+    expect(code.slice(at, at + 28)).toEqual([
       'set "BV_RUNNING="',
       'for /f "usebackq delims=" %%I in (`%COMPOSE% ps --status running -q blackvault 2^>nul`) do set "BV_RUNNING=1"',
       "if not defined BV_RUNNING goto :lock_checked",
@@ -1672,12 +1694,23 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
       'if not "!BV_LOCK_RC!"=="0" if exist "!BV_LOCK_LOG!" type "!BV_LOCK_LOG!" 1>&2',
       // Held takes the exit code 2 AND the state=held line.
       'if "!BV_LOCK_RC!"=="2" findstr /c:"state=held" "!BV_LOCK_LOG!" >nul 2>&1 && set "BV_LOCK_HELD=1"',
+      // What the holder does, from the end of the same line; neither (an older image's lock) leaves it at 1.
+      'if defined BV_LOCK_HELD findstr /c:" purpose=restore" "!BV_LOCK_LOG!" >nul 2>&1 && set "BV_LOCK_HELD=restore"',
+      'if "!BV_LOCK_HELD!"=="1" findstr /c:" purpose=backup" "!BV_LOCK_LOG!" >nul 2>&1 && set "BV_LOCK_HELD=backup"',
       'del /f /q "!BV_LOCK_LOG!" >nul 2>&1',
       'if "!BV_LOCK_RC!"=="0" goto :lock_checked',
       "if defined BV_LOCK_HELD goto :lock_held",
       ">&2 echo WARNING: could not check whether a full backup is running (exit !BV_LOCK_RC!; an image from before this check answers like that). If one is running, stopping BlackVault ends it. Going on with the restore.",
       "goto :lock_checked",
       ":lock_held",
+      'if "!BV_LOCK_HELD!"=="restore" goto :lock_held_restore',
+      'if "!BV_LOCK_HELD!"=="backup" goto :lock_held_backup',
+      ">&2 echo ERROR: a full backup or restore is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when it has finished.",
+      "exit /b 1",
+      ":lock_held_restore",
+      ">&2 echo ERROR: a full restore is running, or one was stopped less than 5 minutes ago (the line above names it), so this restore did not start. Nothing was changed; BlackVault was not stopped. Run it again when that restore has finished, or 5 minutes after it was stopped.",
+      "exit /b 1",
+      ":lock_held_backup",
       ">&2 echo ERROR: a full backup is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when the backup has finished.",
       "exit /b 1",
       ":lock_checked",
@@ -1686,11 +1719,11 @@ describe("restore.bat (static checks; executed only by the Windows CI job)", () 
     const order = [":prepare_phase", 'set /p "BV_CONFIRM=Type RESTORE to continue: "', ":stamp_free", 'set "BV_RUNNING="', ":lock_checked", "%COMPOSE% stop blackvault 1>&2"].map((l) => code.indexOf(l));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The same call and the same two messages as restore.sh.
+    // The same call and the same messages as restore.sh.
     const sh = fs.readFileSync(path.join(ROOT, "restore.sh"), "utf8");
     expect(sh).toContain("$($COMPOSE exec -T -u 1001:1001 blackvault node dist/scripts/full-backup.mjs --lock-status < /dev/null 2>&1)");
     expect(sh).toContain('if [[ "$LOCK_RC" -eq 2 && "$LOCK_STATUS" == *"state=held"* ]]; then');
-    for (const l of code.slice(at, at + 18).filter((x) => x.startsWith(">&2 echo "))) {
+    for (const l of code.slice(at, at + 28).filter((x) => x.startsWith(">&2 echo "))) {
       expect(sh).toContain(l.slice(">&2 echo ".length).replace(/^(ERROR|WARNING): /, "").replace("!BV_LOCK_RC!", "$LOCK_RC").replace(/^could not/, "WARNING: could not"));
     }
   });

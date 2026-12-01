@@ -517,7 +517,39 @@ describe("acquireFullBackupLock", () => {
 describe("fullBackupLockStatus (read-only: the liveness rule without taking the lock)", () => {
   /** Everything in the folder: name, content and mtime. A status call must leave all of it as it was. */
   const snapshot = () => readdirSync(dir).sort().map((n) => [n, readFileSync(path.join(dir, n), "utf8"), statSync(path.join(dir, n)).mtimeMs]);
-  const HELD = (pid: number, hostname: string, startedAt: string) => ({ held: true, pid, hostname, startedAt });
+  const HELD = (pid: number, hostname: string, startedAt: string, purpose = "unknown") => ({ held: true, pid, hostname, startedAt, purpose });
+
+  describe("what the holder is doing: a backup or a restore", () => {
+    it("the acquire writes it (backup by default); the status and the refusal name it", async () => {
+      await acquire(dir);
+      expect(body().purpose).toBe("backup");
+      expect(await fullBackupLockStatus(dir)).toMatchObject({ held: true, purpose: "backup" });
+      const asBackup = await acquireFullBackupLock(dir).catch((e) => e);
+      expect(asBackup).toBeInstanceOf(FullBackupAlreadyRunningError);
+      expect(asBackup.purpose).toBe("backup");
+      expect(asBackup.message).toMatch(/^Another full backup is already running \(pid /);
+    });
+
+    it("a restore's lock says restore, in the status and in the refusal", async () => {
+      await acquire(dir, { purpose: "restore" });
+      expect(body().purpose).toBe("restore");
+      expect(await fullBackupLockStatus(dir)).toMatchObject({ held: true, purpose: "restore" });
+      const refused = await acquireFullBackupLock(dir).catch((e) => e);
+      expect(refused).toBeInstanceOf(FullBackupAlreadyRunningError);
+      expect(refused.purpose).toBe("restore");
+      expect(refused.message).toMatch(/^A full restore is running \(pid /);
+    });
+
+    it("a lock that names no purpose, or one this version does not know (an older image wrote it): unknown", async () => {
+      plant({ pid: 1, startedAt: "x", hostname: OTHER_HOST, token: "t" });
+      expect(await fullBackupLockStatus(dir)).toMatchObject({ held: true, purpose: "unknown" });
+      plant({ pid: 1, startedAt: "x", hostname: OTHER_HOST, token: "t", purpose: "something-else" });
+      expect(await fullBackupLockStatus(dir)).toMatchObject({ held: true, purpose: "unknown" });
+      const refused = await acquireFullBackupLock(dir).catch((e) => e);
+      expect(refused.purpose).toBe("unknown");
+      expect(refused.message).toMatch(/^Another full backup or restore is already running \(pid 1 /);
+    });
+  });
 
   it("no lock file, or no backup folder at all: free", async () => {
     expect(await fullBackupLockStatus(dir)).toEqual({ held: false });

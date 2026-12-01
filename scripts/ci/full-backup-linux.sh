@@ -628,7 +628,7 @@ sudo -u '#1001' touch "$A/data/backups/.full-backup.lock"
 BEFORE=$(published "$A")
 wrap "$A" "./backup.sh --passphrase-file $PASSFILE"
 expect "exit 2: another backup is already running" eq "$RC" 2
-expect "it says so" hasf "$ERR" "full-backup: Another full backup is already running."
+expect "it says so (an empty lock names no purpose: backup or restore)" hasf "$ERR" "full-backup: Another full backup or restore is already running."
 same_text "nothing was written" "$BEFORE" "$(published "$A")"
 # The same lock stops a restore BEFORE the app is stopped: restore.sh asks
 # the running app (full-backup.mjs --lock-status) once the archive has passed
@@ -637,8 +637,8 @@ sudo -u '#1001' touch "$A/data/backups/.full-backup.lock"
 INSTANCE=$(app_instance)
 wrap "$A" "./restore.sh $BK1 --yes --passphrase-file $PASSFILE"
 expect "restore.sh exits 1 while the lock is held" eq "$RC" 1
-expect "it shows what the running app answered" hasf "$ERR" "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=0 hostname=unknown started=unknown"
-expect "and says a backup is running and nothing was changed" hasf "$ERR" "ERROR: a full backup is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped."
+expect "it shows what the running app answered" hasf "$ERR" "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=0 hostname=unknown started=unknown purpose=unknown"
+expect "and says a backup or restore is running and nothing was changed" hasf "$ERR" "ERROR: a full backup or restore is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped."
 expect "the app was never stopped (same container, same start time)" eq "$(app_instance)" "$INSTANCE"
 same_text "nothing was written" "$BEFORE" "$(published "$A")"
 sudo rm -f "$A/data/backups/.full-backup.lock"

@@ -3110,7 +3110,7 @@ $RestoreVerify = "compose run --rm -T blackvault node dist/scripts/full-backup.m
 $RestoreOkLine = "BLACKVAULT_FULL_RESTORE_OK file=$RestoreName files=2 bytes=10 pre_restore=.pre-restore-20261003-000000"
 $RestorePs = "compose ps --status running -q blackvault"
 $RestoreLockStatus = "compose exec -T -u 1001:1001 blackvault node dist/scripts/full-backup.mjs --lock-status"
-$RestoreLockHeld = "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z"
+$RestoreLockHeld = "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z purpose=backup"
 
 function New-RestoreSandbox([string]$Name, [switch]$Postgres) {
   $dir = Join-Path $Sandboxes $Name
@@ -3555,6 +3555,29 @@ $expected = [Convert]::ToBase64String((New-Object Text.UTF8Encoding($false)).Get
 Assert ((Get-FileBase64 (Join-Path $d "__stdin-verify.bin")) -eq $expected) "the lock question was given nothing on stdin: the check program's record of the passphrase is still the only one"
 Assert (-not (Test-Path (Join-Path $d "__stdin-restore.bin"))) "the restore program never ran"
 Show-EvidenceIfFailed $r
+
+# -------------------------------------------------------------- scenario RS16b
+# The lock-status line ends with what the holder does. A restore (one that
+# runs, or one stopped less than 5 minutes ago) is named as a restore; a lock
+# from an image before the lock named it is "a full backup or restore".
+$lockCases = @(
+    @{ Name = "restore"; Line = "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=1 hostname=fedcba987654 started=2026-10-03T03:15:00.000Z purpose=restore"; Message = "ERROR: a full restore is running, or one was stopped less than 5 minutes ago (the line above names it), so this restore did not start. Nothing was changed; BlackVault was not stopped. Run it again when that restore has finished, or 5 minutes after it was stopped." },
+    @{ Name = "unknown"; Line = "BLACKVAULT_FULL_BACKUP_LOCK state=held pid=57 hostname=0123456789ab started=2026-10-03T03:15:00.000Z"; Message = "ERROR: a full backup or restore is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when it has finished." }
+)
+foreach ($case in $lockCases) {
+    Write-Scenario "restore.bat - the lock is held by a holder whose purpose is $($case.Name): exit 1 before BlackVault is stopped, and the refusal names it"
+    $d = New-RestoreSandbox "restore-lock-held-$($case.Name)"
+    $pf = New-PassFile $d "$BackupPass`n"
+    $r = Invoke-Restore $d "$RestoreName --yes --passphrase-file `"$pf`"" @{ "BV_STUB_APP_RUNNING" = "1"; "BV_STUB_LOCK_EXIT" = "2"; "BV_STUB_LOCK_STDOUT" = $case.Line }
+    Assert ($r.ExitCode -eq 1) "$($case.Name): exits 1 (got $($r.ExitCode))"
+    $steps = @(Get-RestoreSteps $r)
+    Assert ($steps.Count -eq 3 -and $steps[2] -eq $RestoreLockStatus) "$($case.Name): nothing after the lock question (got: $($steps -join ' || '))"
+    Assert ($r.Output.Contains($case.Line)) "$($case.Name): the holder is shown"
+    Assert ($r.Output.Contains($case.Message)) "$($case.Name): the refusal names the holder"
+    Assert ($r.Output -notmatch "ERROR: a full backup is running") "$($case.Name): not called a backup"
+    Assert (-not (Test-Path (Join-Path $d "backups"))) "$($case.Name): no snapshot folder was created"
+    Show-EvidenceIfFailed $r
+}
 
 # --------------------------------------------------------------- scenario RS17
 Write-Scenario "restore.bat - BlackVault is running and the lock is free: check, ask, stop, restore; a lock question that FAILS (an older image) is one WARNING and the restore goes on"

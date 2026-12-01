@@ -426,19 +426,33 @@ if not defined BV_RUNNING goto :lock_checked
 :: The answer goes to a file: a free lock (exit 0) is not worth a line on the
 :: screen, and anything else is shown. Held takes both the exit code 2 and a
 :: line that says state=held: an exit 2 from anything else (docker itself) is
-:: not a running backup.
+:: not a running backup. The line ends with what the holder does (purpose=),
+:: as its lock says: BV_LOCK_HELD becomes restore or backup. A restore that
+:: was stopped leaves its lock behind, live until its heartbeat is 5 minutes
+:: old. A lock written by an image from before the lock named it says
+:: neither (BV_LOCK_HELD stays 1). As restore.sh.
 set "BV_LOCK_LOG=%TEMP%\blackvault-restore-lock-%RANDOM%%RANDOM%.log"
 %COMPOSE% exec -T -u 1001:1001 blackvault node dist/scripts/full-backup.mjs --lock-status >"!BV_LOCK_LOG!" 2>&1 <nul
 set "BV_LOCK_RC=!errorlevel!"
 set "BV_LOCK_HELD="
 if not "!BV_LOCK_RC!"=="0" if exist "!BV_LOCK_LOG!" type "!BV_LOCK_LOG!" 1>&2
 if "!BV_LOCK_RC!"=="2" findstr /c:"state=held" "!BV_LOCK_LOG!" >nul 2>&1 && set "BV_LOCK_HELD=1"
+if defined BV_LOCK_HELD findstr /c:" purpose=restore" "!BV_LOCK_LOG!" >nul 2>&1 && set "BV_LOCK_HELD=restore"
+if "!BV_LOCK_HELD!"=="1" findstr /c:" purpose=backup" "!BV_LOCK_LOG!" >nul 2>&1 && set "BV_LOCK_HELD=backup"
 del /f /q "!BV_LOCK_LOG!" >nul 2>&1
 if "!BV_LOCK_RC!"=="0" goto :lock_checked
 if defined BV_LOCK_HELD goto :lock_held
 >&2 echo WARNING: could not check whether a full backup is running (exit !BV_LOCK_RC!; an image from before this check answers like that). If one is running, stopping BlackVault ends it. Going on with the restore.
 goto :lock_checked
 :lock_held
+if "!BV_LOCK_HELD!"=="restore" goto :lock_held_restore
+if "!BV_LOCK_HELD!"=="backup" goto :lock_held_backup
+>&2 echo ERROR: a full backup or restore is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when it has finished.
+exit /b 1
+:lock_held_restore
+>&2 echo ERROR: a full restore is running, or one was stopped less than 5 minutes ago (the line above names it), so this restore did not start. Nothing was changed; BlackVault was not stopped. Run it again when that restore has finished, or 5 minutes after it was stopped.
+exit /b 1
+:lock_held_backup
 >&2 echo ERROR: a full backup is running (the line above names it), so the restore did not start. Nothing was changed; BlackVault was not stopped. Run the restore again when the backup has finished.
 exit /b 1
 :lock_checked
