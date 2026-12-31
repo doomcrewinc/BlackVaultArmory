@@ -106,7 +106,8 @@ as_in() { local dir=$1; shift; sudo -u "$TEST_USER" -H bash -c "cd '$dir' && $*"
 # nothing is left mounted on the runner.
 cleanup() {
   local m
-  [ -z "${SAMPLER:-}" ] || kill "$SAMPLER" 2>/dev/null || true
+  # shellcheck disable=SC2086 # the sampler's process ids
+  [ -z "${SAMPLER:-}" ] || kill $SAMPLER 2>/dev/null || true
   for m in "$B/data/uploads/documents" "$D/data/uploads/documents" /mnt/bv-fat-foreign /mnt/bv-fat-own; do
     if mountpoint -q "$m" 2>/dev/null; then sudo umount "$m" 2>/dev/null || sudo umount -l "$m" 2>/dev/null || true; fi
   done
@@ -359,41 +360,65 @@ backup_folder() { sudo bash -c "cd '$1/data/backups' && ls -A | LC_ALL=C sort &&
 
 # ---- the passphrase must never be visible ----
 SAMPLES="$WORK/samples"
+INSPECTS="$WORK/samples-inspect"
 SAMPLER=""
 # Every process's arguments AND environment (ps e, as root), and every
-# container's `docker inspect`, over and over while a wrapper runs.
+# container's `docker inspect`, over and over while a wrapper runs. Two loops:
+# one pass of `docker inspect` over every container takes longer than a
+# backup does, so a single loop doing both could let the wrapper's program
+# start and finish between two process listings. The process loop runs on
+# its own and takes many listings a second.
 sampler_start() {
+  local i
   : >"$SAMPLES"
+  : >"$INSPECTS"
   (
     while :; do
       sudo ps axeww 2>/dev/null
-      ids=$(docker ps -aq 2>/dev/null) || ids=""
-      # shellcheck disable=SC2086 # a list of container ids
-      [ -z "$ids" ] || docker inspect $ids 2>/dev/null
       echo "--sample--"
+      sleep 0.05
     done >>"$SAMPLES"
   ) &
   SAMPLER=$!
+  (
+    while :; do
+      ids=$(docker ps -aq 2>/dev/null) || ids=""
+      # shellcheck disable=SC2086 # a list of container ids
+      [ -z "$ids" ] || docker inspect $ids 2>/dev/null
+      echo "--inspect--"
+    done >>"$INSPECTS"
+  ) &
+  SAMPLER="$SAMPLER $!"
+  # The wrapper starts only once each loop has finished a pass, so it can
+  # never run to the end before anything was looked at.
+  for i in $(seq 1 300); do
+    grep -q -- '--sample--' "$SAMPLES" && grep -q -- '--inspect--' "$INSPECTS" && return 0
+    sleep 0.1
+  done
+  fail "the sampler did not finish a first pass in 30 seconds"
 }
 sampler_stop() {
   [ -n "$SAMPLER" ] || return 0
-  kill "$SAMPLER" 2>/dev/null || true
-  wait "$SAMPLER" 2>/dev/null || true
+  # shellcheck disable=SC2086 # two process ids
+  kill $SAMPLER 2>/dev/null || true
+  # shellcheck disable=SC2086
+  wait $SAMPLER 2>/dev/null || true
   SAMPLER=""
 }
 # sampler_verdict PROGRAM: the samples really saw the wrapper and the program
 # (so a passphrase on a command line WOULD have been seen), and do not hold it.
 sampler_verdict() {
-  local n
+  local n m
   n=$(grep -c -- '--sample--' "$SAMPLES" || true)
-  echo "  $n samples, $(wc -c <"$SAMPLES") bytes"
+  m=$(grep -c -- '--inspect--' "$INSPECTS" || true)
+  echo "  $n process listings, $m docker inspect passes, $(cat "$SAMPLES" "$INSPECTS" | wc -c) bytes"
   expect "the samples saw the wrapper's own command line (--passphrase-file)" grep -qF -- "--passphrase-file $PASSFILE" "$SAMPLES"
   expect "the samples saw the program inside the container ($1)" grep -qF -- "$1" "$SAMPLES"
-  expect "the samples saw a container's environment (docker inspect)" grep -qF -- '"DB_PROVIDER=' "$SAMPLES"
+  expect "the samples saw a container's environment (docker inspect)" grep -qF -- '"DB_PROVIDER=' "$INSPECTS"
   # Bytes, not characters (LC_ALL=C), and the ASCII part by itself too: the
   # passphrase holds non-ASCII letters, and the proof must not depend on the
   # locale or on how a tool printed them.
-  if LC_ALL=C grep -qF -- "$PASSPHRASE" "$SAMPLES" || LC_ALL=C grep -qF -- "$PASS_ASCII" "$SAMPLES"; then
+  if LC_ALL=C grep -qF -- "$PASSPHRASE" "$SAMPLES" "$INSPECTS" || LC_ALL=C grep -qF -- "$PASS_ASCII" "$SAMPLES" "$INSPECTS"; then
     bad "the passphrase is visible in a process listing or a docker inspect"
   else
     ok "the passphrase is in no sampled command line, process environment or docker inspect"
